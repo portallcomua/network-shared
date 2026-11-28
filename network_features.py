@@ -194,6 +194,38 @@ def fetch_project_ad(base_url, project="network-shared", timeout=6):
         return None
 
 
+def fetch_project_offer(base_url, project="network-shared", locale="uk-UA", timeout=8):
+    """Fetch public plan details and hosted Freemius checkout URL from UA Project Manager."""
+    from urllib.parse import urlencode
+    url = base_url.rstrip("/") + "/wp-json/upb/v1/service?" + urlencode({
+        "service": project, "locale": locale
+    })
+    try:
+        import requests
+        response = requests.get(
+            url, timeout=timeout,
+            headers={"Accept": "application/json", "User-Agent": "Network-Shared/2.4"}
+        )
+        response.raise_for_status()
+        payload = response.json()
+        checkout = str(payload.get("checkout_url") or payload.get("url") or "")
+        if checkout and not checkout.startswith(("https://", "http://")):
+            checkout = ""
+        return {
+            "name": str(payload.get("name") or "Network Shared PRO"),
+            "price": str(payload.get("price") or ""),
+            "price_usd": float(payload.get("price_usd") or 0),
+            "price_uah": int(payload.get("price_uah") or 0),
+            "currency": str(payload.get("currency") or ""),
+            "exchange_rate": float(payload.get("exchange_rate") or 0),
+            "price_updated": int(payload.get("price_updated") or 0),
+            "checkout_url": checkout,
+            "configured": bool(checkout),
+        }
+    except Exception:
+        return None
+
+
 def open_ad(url):
     if url and url.startswith(("http://", "https://")):
         webbrowser.open(url, new=2)
@@ -201,8 +233,9 @@ def open_ad(url):
 
 class TrayController:
     """Small pystray controller. UI callbacks must be marshalled to Tk's thread."""
-    def __init__(self, on_open, on_pause, on_exit):
+    def __init__(self, on_open, on_pause, on_exit, on_pay=None):
         self.on_open, self.on_pause, self.on_exit = on_open, on_pause, on_exit
+        self.on_pay = on_pay or (lambda: None)
         self.icon = None
         self.thread = None
 
@@ -221,6 +254,9 @@ class TrayController:
         menu = pystray.Menu(
             pystray.MenuItem("Відкрити Network Shared", lambda: self.on_open()),
             pystray.MenuItem("Пауза / продовжити", lambda: self.on_pause()),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Оплатити Network Shared PRO", lambda: self.on_pay()),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem("Вийти", lambda: self.on_exit())
         )
         self.icon = pystray.Icon("network_shared", self._image(), APP_NAME, menu)
