@@ -18,7 +18,7 @@ from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 HTTP_PORT_DEFAULT = 8080
 HTTP_PORT_MAX = 8099
 DISCOVERY_PORT = 37020
@@ -778,4 +778,6 @@ if __name__ == "__main__":
     create_desktop_shortcut()
     root = tk.Tk()
     app = NetworkSharedApp(root)
+    if "--background" in sys.argv:
+        root.after(1200, root.withdraw)
     root.mainloop()
