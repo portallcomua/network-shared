@@ -13,6 +13,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
+from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, open_ad
 from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
@@ -418,6 +419,12 @@ class NetworkSharedApp:
         self.server_thread = None
         self.is_running = False
         self.share_password = None
+        self.other_devices = []
+        self.tray = TrayController(
+            lambda: self.root.after(0, self.show_window),
+            lambda: self.root.after(0, self.toggle_server),
+            lambda: self.root.after(0, self.exit_app),
+        )
         self.shared_folder = os.path.join(application_dir(), "SharedDisk")
         os.makedirs(self.shared_folder, exist_ok=True)
         ensure_firewall_rules()
@@ -429,6 +436,9 @@ class NetworkSharedApp:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(700, self.start_server)
         self.root.after(1000, self.refresh_peers)
+        self.root.after(1800, self.scan_other_devices)
+        self.root.after(2200, self.load_ad_banner)
+        self.tray.start()
 
     def _build_ui(self):
         tk.Label(
@@ -482,15 +492,98 @@ class NetworkSharedApp:
         )
         self.connect_btn.pack(fill="x", pady=(8, 0))
 
+        other_box = tk.LabelFrame(self.root, text="  3. Інші пристрої цього Wi-Fi  ", padx=10, pady=6)
+        other_box.pack(fill="x", padx=16, pady=(0, 7))
+        self.other_list = tk.Listbox(other_box, height=3, font=("Segoe UI", 9), activestyle="dotbox")
+        self.other_list.pack(fill="x")
+        other_actions = tk.Frame(other_box)
+        other_actions.pack(fill="x", pady=(4, 0))
+        tk.Button(other_actions, text="Знайти всі пристрої", command=self.scan_other_devices).pack(side="left")
+        tk.Button(other_actions, text="Відкрити адресу пристрою", command=self.open_other_device).pack(side="left", padx=6)
+
+        self.autostart_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(self.root, text="Запускати Network Shared разом із Windows", variable=self.autostart_var, command=self.set_autostart).pack(anchor="w", padx=20)
+        self.ad_frame = tk.Frame(self.root, bd=1, relief="groove", padx=8, pady=5)
+        self.ad_label = tk.Label(self.ad_frame, text="", fg="#1557a6", cursor="hand2", font=("Segoe UI", 9, "underline"))
+        self.ad_label.pack(fill="x")
+        self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
+        self.ad_frame.pack_forget()
+
         self.status_var = tk.StringVar(
-            value="Автоматично відкриваємо спільну папку та шукаємо інший комп'ютер..."
+            value="Автоматично відкриваємо спільний доступ і шукаємо пристрої Wi-Fi..."
         )
         tk.Label(
             self.root, textvariable=self.status_var, anchor="w",
             fg="#555", wraplength=610, justify="left"
         ).pack(fill="x", padx=20, pady=(0, 12))
 
-    def _discovery_changed(self):
+    def show_window(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    def exit_app(self):
+        if self.is_running:
+            self.stop_server()
+        self.discovery.stop()
+        self.tray.stop()
+        self.root.destroy()
+
+    def set_autostart(self):
+        try:
+            if self.autostart_var.get():
+                enable_autostart(os.path.abspath(sys.executable))
+                self.status_var.set("Автозапуск увімкнено для поточного користувача Windows.")
+            else:
+                from network_features import disable_autostart
+                disable_autostart()
+                self.status_var.set("Автозапуск вимкнено.")
+        except Exception as exc:
+            messagebox.showerror("Network Shared", f"Не вдалося змінити автозапуск: {exc}")
+
+    def scan_other_devices(self):
+        def worker():
+            try:
+                devices = discover_lan_devices(timeout=3.5)
+                self.root.after(0, lambda d=devices: self.render_other_devices(d))
+            except Exception as exc:
+                self.root.after(0, lambda e=exc: self.status_var.set(f"Пошук пристроїв: {e}"))
+        threading.Thread(target=worker, daemon=True).start()
+        self.status_var.set("Скануємо локальну підмережу. Це може тривати кілька секунд...")
+        self.root.after(30000, self.scan_other_devices)
+
+    def render_other_devices(self, devices):
+        self.other_devices = devices
+        self.other_list.delete(0, tk.END)
+        for item in devices:
+            self.other_list.insert(tk.END, f"{item['ip']}  |  {item['name']}  |  {item['kind']}")
+        if devices:
+            self.status_var.set(f"У мережі знайдено пристроїв: {len(devices)}. Не всі пристрої обов'язково підтримують обмін файлами.")
+        else:
+            self.status_var.set("Пристроїв не знайдено. Перевірте ізоляцію клієнтів на роутері та профіль мережі Windows.")
+
+    def open_other_device(self):
+        selected = self.other_list.curselection()
+        if not selected or selected[0] >= len(self.other_devices):
+            messagebox.showinfo("Network Shared", "Спочатку оберіть пристрій.")
+            return
+        ip = self.other_devices[selected[0]]["ip"]
+        import webbrowser
+        webbrowser.open(f"http://{ip}")
+
+    def load_ad_banner(self):
+        def worker():
+            ad = fetch_project_ad("https://uaserver.pp.ua", "network-shared")
+            if ad:
+                self.root.after(0, lambda a=ad: self.show_ad_banner(a))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_ad_banner(self, ad):
+        self.ad_label.config(text="РЕКЛАМА  •  " + ad["title"] + "   —   Відкрити")
+        self.ad_label.bind("<Button-1>", lambda _e, url=ad["click_url"]: open_ad(url))
+        self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
+
+    def _discovery_changed):
         try:
             self.root.after(0, self.refresh_peers)
         except Exception:
@@ -677,10 +770,8 @@ class NetworkSharedApp:
         RemoteFolderWindow(self.root, peer)
 
     def on_close(self):
-        if self.is_running:
-            self.stop_server()
-        self.discovery.stop()
-        self.root.destroy()
+        self.root.withdraw()
+        self.status_var.set("Network Shared працює у фоні. Натисніть значок у системному треї, щоб відкрити вікно.")
 
 
 if __name__ == "__main__":
