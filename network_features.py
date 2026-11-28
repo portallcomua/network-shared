@@ -449,6 +449,10 @@ def save_share_password(password):
     target = DATA_BLOB()
     crypt = ctypes.WinDLL("Crypt32.dll", use_last_error=True)
     kernel = ctypes.WinDLL("Kernel32.dll", use_last_error=True)
+    crypt.CryptProtectData.argtypes = [ctypes.POINTER(DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(DATA_BLOB), wintypes.LPVOID, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)]
+    crypt.CryptProtectData.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [wintypes.HLOCAL]
+    kernel.LocalFree.restype = wintypes.HLOCAL
     if not crypt.CryptProtectData(ctypes.byref(source), "Network Shared", None, None, None, 0, ctypes.byref(target)):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -479,6 +483,10 @@ def load_share_password():
     target = DATA_BLOB()
     crypt = ctypes.WinDLL("Crypt32.dll", use_last_error=True)
     kernel = ctypes.WinDLL("Kernel32.dll", use_last_error=True)
+    crypt.CryptUnprotectData.argtypes = [ctypes.POINTER(DATA_BLOB), ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(DATA_BLOB), wintypes.LPVOID, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)]
+    crypt.CryptUnprotectData.restype = wintypes.BOOL
+    kernel.LocalFree.argtypes = [wintypes.HLOCAL]
+    kernel.LocalFree.restype = wintypes.HLOCAL
     if not crypt.CryptUnprotectData(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target)):
         return None
     try:
