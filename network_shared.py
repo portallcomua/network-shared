@@ -602,29 +602,32 @@ class NetworkSharedApp:
     def load_ad_banner(self):
         def worker():
             ad = fetch_project_ad("https://uaserver.pp.ua", "network-shared")
-            photo = None
+            image_bytes = None
             if ad and ad.get("image_url"):
                 try:
-                    from io import BytesIO
-                    from PIL import Image, ImageTk
                     response = requests.get(ad["image_url"], timeout=6)
                     response.raise_for_status()
-                    image = Image.open(BytesIO(response.content)).convert("RGB")
-                    image.thumbnail((700, 90))
-                    photo = ImageTk.PhotoImage(image)
+                    image_bytes = response.content
                 except Exception:
-                    photo = None
+                    image_bytes = None
             if ad:
-                self.root.after(0, lambda a=ad, p=photo: self.show_ad_banner(a, p))
+                self.root.after(0, lambda a=ad, data=image_bytes: self.show_ad_banner(a, data))
         threading.Thread(target=worker, daemon=True).start()
 
-    def show_ad_banner(self, ad, photo=None):
+    def show_ad_banner(self, ad, image_bytes=None):
         self.ad_label.config(text="РЕКЛАМА  •  " + ad["title"] + "   —   Відкрити")
         self.ad_label.bind("<Button-1>", lambda _e, url=ad["click_url"]: open_ad(url))
-        if photo:
-            self.ad_image_label.config(image=photo)
-            self.ad_image_label.bind("<Button-1>", lambda _e, url=ad["click_url"]: open_ad(url))
-            self.ad_photo = photo
+        if image_bytes:
+            try:
+                from io import BytesIO
+                from PIL import Image, ImageTk
+                image = Image.open(BytesIO(image_bytes)).convert("RGB")
+                image.thumbnail((700, 90))
+                self.ad_photo = ImageTk.PhotoImage(image)
+                self.ad_image_label.config(image=self.ad_photo)
+                self.ad_image_label.bind("<Button-1>", lambda _e, url=ad["click_url"]: open_ad(url))
+            except Exception:
+                pass
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
 
     def _discovery_changed(self):
