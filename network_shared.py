@@ -583,7 +583,7 @@ class NetworkSharedApp:
         self.ad_label.bind("<Button-1>", lambda _e, url=ad["click_url"]: open_ad(url))
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
 
-    def _discovery_changed):
+    def _discovery_changed(self):
         try:
             self.root.after(0, self.refresh_peers)
         except Exception:
