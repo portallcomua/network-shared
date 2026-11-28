@@ -530,6 +530,8 @@ class NetworkSharedApp:
         self.autostart_var = tk.BooleanVar(value=False)
         tk.Checkbutton(self.root, text="Запускати Network Shared разом із Windows", variable=self.autostart_var, command=self.set_autostart).pack(anchor="w", padx=20)
         self.ad_frame = tk.Frame(self.root, bd=1, relief="groove", padx=8, pady=5)
+        self.ad_image_label = tk.Label(self.ad_frame, cursor="hand2")
+        self.ad_image_label.pack(fill="x")
         self.ad_label = tk.Label(self.ad_frame, text="", fg="#1557a6", cursor="hand2", font=("Segoe UI", 9, "underline"))
         self.ad_label.pack(fill="x")
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
@@ -600,13 +602,29 @@ class NetworkSharedApp:
     def load_ad_banner(self):
         def worker():
             ad = fetch_project_ad("https://uaserver.pp.ua", "network-shared")
+            photo = None
+            if ad and ad.get("image_url"):
+                try:
+                    from io import BytesIO
+                    from PIL import Image, ImageTk
+                    response = requests.get(ad["image_url"], timeout=6)
+                    response.raise_for_status()
+                    image = Image.open(BytesIO(response.content)).convert("RGB")
+                    image.thumbnail((700, 90))
+                    photo = ImageTk.PhotoImage(image)
+                except Exception:
+                    photo = None
             if ad:
-                self.root.after(0, lambda a=ad: self.show_ad_banner(a))
+                self.root.after(0, lambda a=ad, p=photo: self.show_ad_banner(a, p))
         threading.Thread(target=worker, daemon=True).start()
 
-    def show_ad_banner(self, ad):
+    def show_ad_banner(self, ad, photo=None):
         self.ad_label.config(text="РЕКЛАМА  •  " + ad["title"] + "   —   Відкрити")
         self.ad_label.bind("<Button-1>", lambda _e, url=ad["click_url"]: open_ad(url))
+        if photo:
+            self.ad_image_label.config(image=photo)
+            self.ad_image_label.bind("<Button-1>", lambda _e, url=ad["click_url"]: open_ad(url))
+            self.ad_photo = photo
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
 
     def _discovery_changed(self):
