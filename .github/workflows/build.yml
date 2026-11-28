@@ -27,7 +27,7 @@ jobs:
 
       - name: Збірка EXE
         run: |
-          pyinstaller --noconfirm --clean --noconsole --onefile --collect-all wsgidav --collect-all cheroot --collect-all requests --icon=icon.ico --add-data "icon.ico;." --name Network-Shared network_shared.py
+          pyinstaller --noconfirm --clean --noconsole --onefile --collect-all wsgidav --collect-all cheroot --collect-all requests --collect-all pystray --collect-all PIL --icon=icon.ico --add-data "icon.ico;." --name Network-Shared network_shared.py
 
       - name: Збереження готового EXE
         uses: actions/upload-artifact@v4
