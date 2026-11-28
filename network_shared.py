@@ -13,7 +13,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, open_ad, sync_webdav_folder
+from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, open_ad, sync_webdav_folder, load_share_password, save_share_password
 from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
@@ -444,7 +444,7 @@ class NetworkSharedApp:
         self.server = None
         self.server_thread = None
         self.is_running = False
-        self.share_password = None
+        self.share_password = load_share_password()
         self.other_devices = []
         self.tray = TrayController(
             lambda: self.root.after(0, self.show_window),
@@ -648,6 +648,10 @@ class NetworkSharedApp:
                 messagebox.showwarning("Network Shared", "Паролі не збігаються. Спробуйте ще раз.")
                 return
             self.share_password = password
+            try:
+                save_share_password(password)
+            except Exception as save_error:
+                messagebox.showwarning("Network Shared", f"Пароль працюватиме до завершення сеансу, але його не вдалося зберегти для автозапуску: {save_error}")
 
         try:
             # Start with the preferred port, then automatically try the next
