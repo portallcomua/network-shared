@@ -1,36 +1,64 @@
-# Network Shared 2.0
+# Network Shared 2.3.0
 
-Портативний застосунок для пошуку комп'ютерів у спільній локальній мережі та обміну файлами через Wi-Fi.
+Windows application for protected file sharing and folder synchronization on one private Wi-Fi/Ethernet LAN.
 
-## Як користуватися
+## Included in 2.3.0
 
-1. Запустіть `Network-Shared.exe` на обох комп'ютерах, підключених до одного Wi-Fi роутера.
-2. На комп'ютері, який надає файли, виберіть папку та натисніть **«ВІДКРИТИ ДОСТУП ДО ПАПКИ»**.
-3. На іншому комп'ютері дочекайтеся появи першого ПК у списку.
-4. Виберіть його та натисніть **«ПІДКЛЮЧИТИСЯ»**.
-5. У вікні файлів можна переходити між папками, передавати файли на віддалений комп'ютер і зберігати файли на свій ПК.
+- Password-protected WebDAV sharing using HTTP Digest authentication (no anonymous share).
+- Share password is stored encrypted for the current Windows user with Windows DPAPI.
+- Tray icon: open the window, pause/resume sharing, or exit.
+- Optional Windows user autostart; starts hidden in the tray after first-time password setup.
+- Network Shared peer discovery by UDP broadcast.
+- Additional LAN discovery using the Windows ARP table, bounded private-subnet ping scan, and SSDP multicast responses (many smart TVs/media devices).
+- Remote file browser with upload and download.
+- Manual folder synchronization modes: `send`, `receive`, and `two-way`.
+- Sync does not propagate deletions. When replacing local files in two-way mode, prior local copies are kept in `.NetworkShared-Versions`.
+- UA Project Manager ad integration reads the public endpoint `/wp-json/uapm/v1/ad/network-shared`; the banner appears only when the matching UAPM project and active ad block exist.
 
-Програма не потребує інсталятора та не використовує Windows Shared Folders / SMB. На обох ПК запускається той самий EXE.
+## First start
 
-## Мережеві порти
+1. Install/run the same EXE on each Windows PC that should share folders.
+2. On first launch, create the share password (minimum 12 characters). The password is stored with Windows DPAPI for the current Windows account.
+3. Select the shared folder and keep sharing enabled.
+4. On another PC, select the discovered Network Shared peer, enter the share password, and open its shared folder.
+5. To synchronize, open a peer and choose **Синхронізувати папку**. Select a local folder and mode:
+   - `send`: local folder is the source; files are sent to the remote share.
+   - `receive`: remote share is the source; files are downloaded locally.
+   - `two-way`: newer files are copied in either direction; overwritten local versions are backed up.
+6. Enable **Запускати Network Shared разом із Windows** to register a hidden startup launch. Closing the window minimizes the app to the tray; use the tray menu to exit.
 
-- UDP 37020 — автоматичне виявлення комп'ютерів (broadcast).
-- TCP 8080 — передавання файлів через WebDAV.
+## Network requirements
 
-Якщо Windows Firewall покаже запит, дозвольте Network Shared доступ до приватних мереж. Обидва ПК мають бути в одній локальній мережі. Гостьова Wi-Fi мережа, ізоляція клієнтів (AP/client isolation), VPN або блокування broadcast роутером можуть перешкоджати автоматичному виявленню.
+- Devices must be on the same private LAN/subnet.
+- Router AP/client isolation and guest Wi-Fi must be disabled.
+- Windows network profile should be Private or Domain.
+- UDP 37020 is used by Network Shared discovery; TCP 8080–8099 by protected WebDAV sharing.
+- SSDP discovery uses UDP multicast 239.255.255.250:1900.
+- A sleeping device, a host blocking ICMP, or a router filtering multicast/broadcast may not appear in the general device scan.
+- General device discovery does not grant file access to phones, TVs, printers or other devices. They must expose a compatible service and require their own credentials/permissions.
 
-## Безпека
+## Security notes
 
-Спільна папка доступна без пароля всім пристроям, які можуть дістатися до порту 8080 цього комп'ютера. Використовуйте програму лише у довіреній приватній мережі та не відкривайте порт 8080 в Інтернет.
+- Do not forward Network Shared ports to the Internet.
+- Use a trusted private network and a strong unique password.
+- Windows DPAPI password storage is tied to the Windows user account on that PC.
+- The app firewall rule is restricted to Private/Domain profiles.
 
-## Збірка EXE
+## Current scope / not yet enabled
 
-GitHub Actions автоматично збирає Windows EXE після push. Готовий файл доступний у розділі Actions → останній успішний запуск → Artifacts → Network-Shared-Windows.
+- FREE/PRO entitlement enforcement and Freemius activation are not enabled yet. A real checkout URL and a server-side entitlement/activation endpoint are required; a local-only device counter would be bypassable and is not presented as verified licensing.
+- Folder sync is user-started, not a continuously running background sync service. It intentionally does not propagate deletions; it is a conservative transfer workflow for testing.
+- The UA Project Manager project slug `network-shared` must exist and have an active ad block configured. If it does not, the app hides the ad area.
 
-Локальна збірка:
+## Build
+
+GitHub Actions builds the Windows EXE after each push:
+Actions → latest successful run → Artifacts → `Network-Shared-Windows`.
+
+Local build:
 
 ```bash
 python -m pip install -r requirements.txt
-python -m py_compile network_shared.py
-pyinstaller --noconfirm --clean --noconsole --onefile --collect-all wsgidav --collect-all cheroot --collect-all requests --icon=icon.ico --add-data "icon.ico;." --name Network-Shared network_shared.py
+python -m py_compile network_shared.py network_features.py
+pyinstaller --noconfirm --clean --noconsole --onefile --collect-all wsgidav --collect-all cheroot --collect-all requests --collect-all pystray --collect-all PIL --icon=icon.ico --add-data "icon.ico;." --name Network-Shared network_shared.py
 ```
