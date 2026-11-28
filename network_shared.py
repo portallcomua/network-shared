@@ -12,11 +12,12 @@ from urllib.parse import quote, unquote, urlparse
 from xml.etree import ElementTree as ET
 
 import requests
+from requests.auth import HTTPDigestAuth
 from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 HTTP_PORT_DEFAULT = 8080
 HTTP_PORT_MAX = 8099
 DISCOVERY_PORT = 37020
@@ -94,7 +95,7 @@ def ensure_firewall_rules():
         "@{Name='Network Shared TCP';Protocol='TCP';Port='8080-8099'});"
         "foreach($r in $rules){if(-not (Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue)){"
         "New-NetFirewallRule -DisplayName $r.Name -Direction Inbound -Action Allow "
-        "-Protocol $r.Protocol -LocalPort $r.Port -Profile Any | Out-Null}}"
+        "-Protocol $r.Protocol -LocalPort $r.Port -Profile Private,Domain | Out-Null}}"
     )
     try:
         import base64
@@ -239,6 +240,10 @@ class RemoteFolderWindow:
     def __init__(self, parent, peer):
         self.peer = peer
         self.current_path = ""
+        password = simpledialog.askstring("Network Shared — Захищене підключення", f'Введіть пароль спільної папки комп\'ютера {peer["name"]}:', parent=parent, show="*")
+        if not password:
+            return
+        self.auth = HTTPDigestAuth("network", password)
         self.window = tk.Toplevel(parent)
         self.window.title(f'Network Shared — {peer["name"]}')
         self.window.geometry("650x460")
@@ -291,6 +296,7 @@ class RemoteFolderWindow:
                 "PROPFIND", self._url(),
                 headers={"Depth": "1"},
                 data='<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>',
+                auth=self.auth,
                 timeout=6
             )
             response.raise_for_status()
@@ -362,7 +368,7 @@ class RemoteFolderWindow:
         remote_path = "/".join(filter(None, [self.current_path, name]))
         try:
             with open(local_path, "rb") as file_obj:
-                response = requests.put(self._url(remote_path), data=file_obj, timeout=120)
+                response = requests.put(self._url(remote_path), data=file_obj, auth=self.auth, timeout=120)
             response.raise_for_status()
             self.status_var.set(f"Передано: {name}")
             self.refresh()
@@ -382,7 +388,7 @@ class RemoteFolderWindow:
             return
         remote_path = "/".join(filter(None, [self.current_path, entry["name"]]))
         try:
-            response = requests.get(self._url(remote_path), stream=True, timeout=120)
+            response = requests.get(self._url(remote_path), auth=self.auth, stream=True, timeout=120)
             response.raise_for_status()
             with open(target, "wb") as output:
                 for chunk in response.iter_content(1024 * 256):
@@ -411,6 +417,7 @@ class NetworkSharedApp:
         self.server = None
         self.server_thread = None
         self.is_running = False
+        self.share_password = None
         self.shared_folder = os.path.join(application_dir(), "SharedDisk")
         os.makedirs(self.shared_folder, exist_ok=True)
         ensure_firewall_rules()
@@ -430,7 +437,7 @@ class NetworkSharedApp:
         ).pack(anchor="w", padx=18, pady=(14, 0))
         tk.Label(
             self.root,
-            text="Автоматичний пошук комп'ютерів та обмін файлами через Wi-Fi",
+            text="Захищений обмін файлами між комп’ютерами в одній локальній мережі.",
             font=("Segoe UI", 9), fg="#555"
         ).pack(anchor="w", padx=20, pady=(0, 12))
 
@@ -509,6 +516,20 @@ class NetworkSharedApp:
                 messagebox.showerror("Network Shared", f"Не вдалося відкрити папку:\n{exc}")
                 return
 
+        if not self.share_password:
+            password = simpledialog.askstring("Network Shared — Захист", "Створіть пароль спільної папки (мінімум 12 символів):", parent=self.root, show="*")
+            if not password:
+                self.status_var.set("Спільний доступ не запущено: пароль не задано.")
+                return
+            if len(password) < 12:
+                messagebox.showwarning("Network Shared", "Пароль має містити щонайменше 12 символів.")
+                return
+            confirm = simpledialog.askstring("Network Shared — Підтвердження", "Повторіть пароль:", parent=self.root, show="*")
+            if password != confirm:
+                messagebox.showwarning("Network Shared", "Паролі не збігаються. Спробуйте ще раз.")
+                return
+            self.share_password = password
+
         try:
             # Start with the preferred port, then automatically try the next
             # ports. This avoids conflicts with Apache, Nginx, UAServer, etc.
@@ -518,7 +539,14 @@ class NetworkSharedApp:
                     "host": "0.0.0.0",
                     "port": port,
                     "provider_mapping": {"/": self.shared_folder},
-                    "simple_dc": {"user_mapping": {"*": True}},
+                    "http_authenticator": {
+                        "accept_basic": False,
+                        "accept_digest": True,
+                        "default_to_digest": True,
+                    },
+                    "simple_dc": {"user_mapping": {"*": {
+                        "network": {"password": self.share_password, "roles": ["editor"]}
+                    }}},
                     "dir_browser": {"enable": False},
                     "verbose": 0,
                 }
