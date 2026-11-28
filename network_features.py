@@ -235,3 +235,193 @@ class TrayController:
             except Exception:
                 pass
             self.icon = None
+
+
+def _safe_relative(path):
+    path = path.replace("\\", "/").strip("/")
+    parts = [part for part in path.split("/") if part not in ("", ".", "..")]
+    return "/".join(parts)
+
+
+def _remote_tree(base_url, auth):
+    """Read the complete WebDAV tree without following links outside the share."""
+    import requests
+    from datetime import timezone
+    from email.utils import parsedate_to_datetime
+    tree, queue, visited = {}, [""], set()
+    while queue:
+        folder = queue.pop(0)
+        if folder in visited:
+            continue
+        visited.add(folder)
+        url = base_url.rstrip("/") + "/" + ("/".join(__import__("urllib.parse", fromlist=["quote"]).quote(p) for p in folder.split("/") if p) + "/" if folder else "")
+        response = requests.request(
+            "PROPFIND", url, auth=auth, headers={"Depth": "1"},
+            data='<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>',
+            timeout=20
+        )
+        response.raise_for_status()
+        from xml.etree import ElementTree as ET
+        from urllib.parse import unquote, urlparse
+        root = ET.fromstring(response.content)
+        for item in root.findall(".//{DAV:}response"):
+            href = item.findtext("{DAV:}href", "")
+            rel = _safe_relative(unquote(urlparse(href).path))
+            if not rel or rel == folder:
+                continue
+            prefix = folder + "/" if folder else ""
+            if prefix and not rel.startswith(prefix):
+                continue
+            name = rel[len(prefix):] if prefix else rel
+            if "/" in name:
+                continue
+            is_dir = item.find(".//{DAV:}resourcetype/{DAV:}collection") is not None
+            try:
+                size = int(item.findtext(".//{DAV:}getcontentlength", "0") or 0)
+            except ValueError:
+                size = 0
+            modified = item.findtext(".//{DAV:}getlastmodified", "")
+            try:
+                stamp = parsedate_to_datetime(modified).replace(tzinfo=timezone.utc).timestamp()
+            except Exception:
+                stamp = 0
+            tree[rel] = {"is_dir": is_dir, "size": size, "mtime": stamp}
+            if is_dir:
+                queue.append(rel)
+    return tree
+
+
+def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
+    """Conservative folder sync. Never propagates deletions; preserves overwritten local versions."""
+    import os
+    import shutil
+    import time
+    from pathlib import Path
+    from urllib.parse import quote
+    import requests
+
+    root = Path(local_folder).resolve()
+    if not root.is_dir():
+        raise ValueError("Оберіть наявну локальну папку.")
+    base = "http://{}:{}/".format(peer["ip"], int(peer["port"]))
+    remote = _remote_tree(base, auth)
+    ignored = {"$recycle.bin", "system volume information", "windows", "program files", "program files (x86)", ".networkshared-versions"}
+    local = {}
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d.lower() not in ignored and not d.startswith(".")]
+        for dirname in dirs:
+            path = Path(current) / dirname
+            rel = path.relative_to(root).as_posix()
+            local[rel] = {"is_dir": True, "size": 0, "mtime": path.stat().st_mtime}
+        for filename in files:
+            if filename.lower() in {"desktop.ini", "thumbs.db"}:
+                continue
+            path = Path(current) / filename
+            try:
+                stat = path.stat()
+                local[path.relative_to(root).as_posix()] = {"is_dir": False, "size": stat.st_size, "mtime": stat.st_mtime}
+            except OSError:
+                continue
+
+    def url_for(rel):
+        return base + "/".join(quote(part) for part in rel.split("/")) if rel else base
+
+    def remote_mkdir(rel):
+        parts = rel.split("/")
+        for i in range(1, len(parts) + 1):
+            sub = "/".join(parts[:i])
+            if sub in remote:
+                continue
+            response = requests.request("MKCOL", url_for(sub) + "/", auth=auth, timeout=15)
+            if response.status_code not in (201, 405, 301, 200):
+                response.raise_for_status()
+            remote[sub] = {"is_dir": True, "size": 0, "mtime": time.time()}
+
+    versions = root / ".NetworkShared-Versions"
+    actions = 0
+    all_paths = sorted(set(local) | set(remote), key=lambda p: (p.count("/"), p.lower()))
+    for rel in all_paths:
+        if progress:
+            progress(rel)
+        litem, ritem = local.get(rel), remote.get(rel)
+        if (litem and litem["is_dir"]) or (ritem and ritem["is_dir"]):
+            if mode in ("send", "two-way") and litem and litem["is_dir"] and not ritem:
+                remote_mkdir(rel)
+                actions += 1
+            elif mode in ("receive", "two-way") and ritem and ritem["is_dir"] and not litem:
+                (root / rel).mkdir(parents=True, exist_ok=True)
+                actions += 1
+            continue
+
+        if litem and not ritem:
+            if mode in ("send", "two-way"):
+                remote_mkdir(rel.rsplit("/", 1)[0]) if "/" in rel else None
+                with open(root / rel, "rb") as source:
+                    response = requests.put(url_for(rel), data=source, auth=auth, timeout=180)
+                response.raise_for_status()
+                actions += 1
+            continue
+
+        if ritem and not litem:
+            if mode in ("receive", "two-way"):
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                response = requests.get(url_for(rel), auth=auth, stream=True, timeout=180)
+                response.raise_for_status()
+                with open(target, "wb") as output:
+                    for chunk in response.iter_content(256 * 1024):
+                        if chunk:
+                            output.write(chunk)
+                if ritem["mtime"]:
+                    os.utime(target, (ritem["mtime"], ritem["mtime"]))
+                actions += 1
+            continue
+
+        if not litem or not ritem:
+            continue
+        local_path = root / rel
+        local_newer = litem["mtime"] > ritem["mtime"] + 2
+        remote_newer = ritem["mtime"] > litem["mtime"] + 2
+        same_time_different_size = abs(litem["mtime"] - ritem["mtime"]) <= 2 and litem["size"] != ritem["size"]
+
+        if mode == "send":
+            local_newer = True
+            remote_newer = False
+        elif mode == "receive":
+            remote_newer = True
+            local_newer = False
+        elif same_time_different_size:
+            local_newer, remote_newer = True, False
+            versions.mkdir(exist_ok=True)
+            backup = versions / (local_path.name + ".conflict-local-" + str(int(time.time())))
+            shutil.copy2(local_path, backup)
+
+        if local_newer:
+            if remote_newer is False and ritem and mode == "two-way":
+                # Preserve the remote revision before replacing it.
+                versions.mkdir(exist_ok=True)
+                backup = versions / (local_path.name + ".remote-" + str(int(time.time())))
+                response = requests.get(url_for(rel), auth=auth, stream=True, timeout=180)
+                response.raise_for_status()
+                with open(backup, "wb") as output:
+                    for chunk in response.iter_content(256 * 1024):
+                        if chunk:
+                            output.write(chunk)
+            with open(local_path, "rb") as source:
+                response = requests.put(url_for(rel), data=source, auth=auth, timeout=180)
+            response.raise_for_status()
+            actions += 1
+        elif remote_newer:
+            versions.mkdir(exist_ok=True)
+            backup = versions / (local_path.name + ".local-" + str(int(time.time())))
+            shutil.copy2(local_path, backup)
+            response = requests.get(url_for(rel), auth=auth, stream=True, timeout=180)
+            response.raise_for_status()
+            with open(local_path, "wb") as output:
+                for chunk in response.iter_content(256 * 1024):
+                    if chunk:
+                        output.write(chunk)
+            if ritem["mtime"]:
+                os.utime(local_path, (ritem["mtime"], ritem["mtime"]))
+            actions += 1
+    return actions
