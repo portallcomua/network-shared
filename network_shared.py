@@ -13,7 +13,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, open_ad
+from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, open_ad, sync_webdav_folder
 from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
@@ -275,6 +275,7 @@ class RemoteFolderWindow:
         tk.Button(buttons, text="Оновити", command=self.refresh).pack(side="left", padx=5)
         tk.Button(buttons, text="Завантажити файл на ПК", command=self.upload).pack(side="left", padx=5)
         tk.Button(buttons, text="Зберегти на комп'ютер", command=self.download).pack(side="left", padx=5)
+        tk.Button(buttons, text="Синхронізувати папку", command=self.sync_folder).pack(side="right")
         self.status_var = tk.StringVar(value="Підключення...")
         tk.Label(self.window, textvariable=self.status_var, anchor="w", fg="#555").pack(
             fill="x", padx=14, pady=(0, 8)
@@ -375,6 +376,31 @@ class RemoteFolderWindow:
             self.refresh()
         except Exception as exc:
             messagebox.showerror("Network Shared", f"Не вдалося передати файл:\n{exc}", parent=self.window)
+
+    def sync_folder(self):
+        local_folder = filedialog.askdirectory(parent=self.window, title="Оберіть локальну папку для синхронізації")
+        if not local_folder:
+            return
+        choice = simpledialog.askstring(
+            "Network Shared — Синхронізація",
+            "Режим: send — відправляти з цього ПК; receive — отримувати на цей ПК; two-way — двосторонньо.",
+            parent=self.window, initialvalue="two-way"
+        )
+        mode = (choice or "").strip().lower()
+        if mode not in ("send", "receive", "two-way"):
+            messagebox.showinfo("Network Shared", "Вкажіть send, receive або two-way.", parent=self.window)
+            return
+        self.status_var.set("Синхронізація запущена. Видалення не поширюються; старі версії зберігаються.")
+        def worker():
+            try:
+                count = sync_webdav_folder(
+                    self.peer, self.auth, local_folder, mode,
+                    progress=lambda path: self.window.after(0, lambda p=path: self.status_var.set("Синхронізація: " + p))
+                )
+                self.window.after(0, lambda: self.status_var.set(f"Готово. Оновлено об'єктів: {count}. Видалення не синхронізувалися."))
+            except Exception as exc:
+                self.window.after(0, lambda e=exc: self.status_var.set(f"Помилка синхронізації: {e}"))
+        threading.Thread(target=worker, daemon=True).start()
 
     def download(self):
         entry = self.selected_entry()
