@@ -13,12 +13,12 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, open_ad, sync_webdav_folder, load_share_password, save_share_password
+from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, fetch_project_offer, open_ad, sync_webdav_folder, load_share_password, save_share_password
 from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 HTTP_PORT_DEFAULT = 8080
 HTTP_PORT_MAX = 8099
 DISCOVERY_PORT = 37020
@@ -430,8 +430,8 @@ class NetworkSharedApp:
     def __init__(self, root):
         self.root = root
         self.root.title(f"Network Shared {APP_VERSION} — Локальна мережа")
-        self.root.geometry("760x760")
-        self.root.minsize(650, 650)
+        self.root.geometry("760x840")
+        self.root.minsize(650, 720)
         self.root.resizable(True, True)
 
         icon_file = resource_path("icon.ico")
@@ -446,10 +446,12 @@ class NetworkSharedApp:
         self.is_running = False
         self.share_password = load_share_password()
         self.other_devices = []
+        self.project_offer = None
         self.tray = TrayController(
             lambda: self.root.after(0, self.show_window),
             lambda: self.root.after(0, self.toggle_server),
             lambda: self.root.after(0, self.exit_app),
+            lambda: self.root.after(0, self.open_pro_checkout),
         )
         self.shared_folder = os.path.join(application_dir(), "SharedDisk")
         os.makedirs(self.shared_folder, exist_ok=True)
@@ -464,6 +466,7 @@ class NetworkSharedApp:
         self.root.after(1000, self.refresh_peers)
         self.root.after(1800, self.scan_other_devices)
         self.root.after(2200, self.load_ad_banner)
+        self.root.after(2600, self.load_project_offer)
         self.tray.start()
 
     def _build_ui(self):
@@ -529,6 +532,23 @@ class NetworkSharedApp:
 
         self.autostart_var = tk.BooleanVar(value=False)
         tk.Checkbutton(self.root, text="Запускати Network Shared разом із Windows", variable=self.autostart_var, command=self.set_autostart).pack(anchor="w", padx=20)
+
+        self.offer_frame = tk.LabelFrame(self.root, text="  4. Тариф FREE / PRO  ", padx=10, pady=6)
+        self.offer_frame.pack(fill="x", padx=16, pady=(3, 6))
+        self.offer_info_var = tk.StringVar(
+            value="FREE: до 2 пристроїв без обмеження строку. PRO: необмежена кількість пристроїв."
+        )
+        tk.Label(self.offer_frame, textvariable=self.offer_info_var, anchor="w",
+                 justify="left", wraplength=680, fg="#333").pack(fill="x")
+        self.offer_price_var = tk.StringVar(value="Завантажуємо ціну PRO з UA Project Manager...")
+        tk.Label(self.offer_frame, textvariable=self.offer_price_var, anchor="w",
+                 font=("Segoe UI", 10, "bold"), fg="#1557a6").pack(fill="x", pady=(3, 2))
+        self.offer_button = tk.Button(
+            self.offer_frame, text="ОПЛАТИТИ PRO", command=self.open_pro_checkout,
+            state="disabled", bg="#1557a6", fg="white", font=("Segoe UI", 9, "bold")
+        )
+        self.offer_button.pack(anchor="e", pady=(2, 0))
+
         self.ad_frame = tk.Frame(self.root, bd=1, relief="groove", padx=8, pady=5)
         self.ad_image_label = tk.Label(self.ad_frame, cursor="hand2")
         self.ad_image_label.pack(fill="x")
@@ -598,6 +618,38 @@ class NetworkSharedApp:
         ip = self.other_devices[selected[0]]["ip"]
         import webbrowser
         webbrowser.open(f"http://{ip}")
+
+    def load_project_offer(self):
+        def worker():
+            offer = fetch_project_offer(
+                "https://uaserver.pp.ua", "network-shared", locale="uk-UA"
+            )
+            self.root.after(0, lambda data=offer: self.show_project_offer(data))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_project_offer(self, offer):
+        self.project_offer = offer
+        if not offer:
+            self.offer_price_var.set("Ціна PRO та посилання на оплату ще не отримані. Перевірте налаштування Pay Box у UA Project Manager.")
+            self.offer_button.config(state="disabled")
+            return
+        price = offer.get("price") or "Ціна уточнюється"
+        self.offer_price_var.set("Network Shared PRO: " + price)
+        if offer.get("checkout_url"):
+            self.offer_button.config(state="normal")
+        else:
+            self.offer_price_var.set("Network Shared PRO: " + price + " • Посилання на оплату ще не налаштоване.")
+            self.offer_button.config(state="disabled")
+
+    def open_pro_checkout(self):
+        url = (self.project_offer or {}).get("checkout_url", "")
+        if url:
+            open_ad(url)
+        else:
+            messagebox.showinfo(
+                "Network Shared PRO",
+                "Посилання на оплату ще не налаштоване. Додайте Freemius Product ID, Plan ID та Checkout URL у UA Project Manager → Pay Box."
+            )
 
     def load_ad_banner(self):
         def worker():
