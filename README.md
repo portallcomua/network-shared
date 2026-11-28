@@ -1,4 +1,4 @@
-# Network Shared 2.3.0
+# Network Shared 2.4.0
 
 Windows application for protected file sharing and folder synchronization on one private Wi-Fi/Ethernet LAN.
 
@@ -14,6 +14,10 @@ Windows application for protected file sharing and folder synchronization on one
 - Manual folder synchronization modes: `send`, `receive`, and `two-way`.
 - Sync does not propagate deletions. When replacing local files in two-way mode, prior local copies are kept in `.NetworkShared-Versions`.
 - UA Project Manager ad integration reads the public endpoint `/wp-json/uapm/v1/ad/network-shared`; the banner appears only when the matching UAPM project and active ad block exist.
+- FREE/PRO offer panel reads the public Pay Box service endpoint `/wp-json/upb/v1/service?service=network-shared&locale=uk-UA`.
+- PRO price and hosted Freemius checkout link are read from UA Project Manager; the Windows app contains no Freemius SDK and receives no Freemius secret/API keys.
+- Ukrainian price is displayed in UAH using the NBU exchange-rate conversion performed by UA Project Manager.
+- Tray menu includes a separate **Оплатити Network Shared PRO** item.
 
 ## First start
 
@@ -46,7 +50,7 @@ Windows application for protected file sharing and folder synchronization on one
 
 ## Current scope / not yet enabled
 
-- FREE/PRO entitlement enforcement and Freemius activation are not enabled yet. A real checkout URL and a server-side entitlement/activation endpoint are required; a local-only device counter would be bypassable and is not presented as verified licensing.
+- FREE/PRO device entitlement enforcement is not enabled yet. The application now displays the server-configured FREE/PRO offer and opens the hosted Freemius checkout. The 2-device FREE limit and unlimited PRO entitlement still require server-side device registration/verification before they can be securely enforced.
 - Folder sync is user-started, not a continuously running background sync service. It intentionally does not propagate deletions; it is a conservative transfer workflow for testing.
 - The UA Project Manager project slug `network-shared` must exist and have an active ad block configured. If it does not, the app hides the ad area.
 
