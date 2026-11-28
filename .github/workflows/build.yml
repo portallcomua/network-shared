@@ -23,7 +23,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Перевірка синтаксису
-        run: python -m py_compile network_shared.py
+        run: python -m py_compile network_shared.py network_features.py
 
       - name: Збірка EXE
         run: |
