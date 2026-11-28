@@ -425,3 +425,63 @@ def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
                 os.utime(local_path, (ritem["mtime"], ritem["mtime"]))
             actions += 1
     return actions
+
+
+def _secret_file():
+    import os
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    folder = os.path.join(base, "NetworkShared")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, "share-password.dpapi")
+
+
+def save_share_password(password):
+    """Persist the share password encrypted for the current Windows user via DPAPI."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+    raw = password.encode("utf-8")
+    source_buffer = ctypes.create_string_buffer(raw)
+    source = DATA_BLOB(len(raw), ctypes.cast(source_buffer, ctypes.POINTER(ctypes.c_byte)))
+    target = DATA_BLOB()
+    crypt = ctypes.WinDLL("Crypt32.dll", use_last_error=True)
+    kernel = ctypes.WinDLL("Kernel32.dll", use_last_error=True)
+    if not crypt.CryptProtectData(ctypes.byref(source), "Network Shared", None, None, None, 0, ctypes.byref(target)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        encrypted = ctypes.string_at(target.pbData, target.cbData)
+        temp = _secret_file() + ".tmp"
+        with open(temp, "wb") as output:
+            output.write(encrypted)
+        os.replace(temp, _secret_file())
+    finally:
+        kernel.LocalFree(target.pbData)
+    return True
+
+
+def load_share_password():
+    """Load the current-user DPAPI protected share password, if one exists."""
+    if os.name != "nt":
+        return None
+    path = _secret_file()
+    if not os.path.isfile(path):
+        return None
+    import ctypes
+    from ctypes import wintypes
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+    encrypted = open(path, "rb").read()
+    source_buffer = ctypes.create_string_buffer(encrypted)
+    source = DATA_BLOB(len(encrypted), ctypes.cast(source_buffer, ctypes.POINTER(ctypes.c_byte)))
+    target = DATA_BLOB()
+    crypt = ctypes.WinDLL("Crypt32.dll", use_last_error=True)
+    kernel = ctypes.WinDLL("Kernel32.dll", use_last_error=True)
+    if not crypt.CryptUnprotectData(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target)):
+        return None
+    try:
+        return ctypes.string_at(target.pbData, target.cbData).decode("utf-8")
+    finally:
+        kernel.LocalFree(target.pbData)
