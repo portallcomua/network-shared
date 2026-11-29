@@ -280,16 +280,16 @@ class RemoteFolderWindow:
 
         buttons = tk.Frame(self.window)
         buttons.pack(fill="x", padx=12, pady=10)
-        tk.Button(buttons, text="← Назад", command=self.go_up).pack(side="left")
-        tk.Button(buttons, text="Оновити", command=self.refresh).pack(side="left", padx=5)
-        tk.Button(buttons, text="Завантажити файл на ПК", command=self.upload).pack(side="left", padx=5)
-        tk.Button(buttons, text="Зберегти на комп'ютер", command=self.download).pack(side="left", padx=5)
-        tk.Button(buttons, text="Синхронізувати папку", command=self.sync_folder).pack(side="right")
-        tk.Button(buttons, text="Автосинхронізація", command=self.start_auto_sync).pack(side="right", padx=6)
+        tk.Button(buttons, text=tr("← Назад", "← Back"), command=self.go_up).pack(side="left")
+        tk.Button(buttons, text=tr("Оновити", "Refresh"), command=self.refresh).pack(side="left", padx=5)
+        tk.Button(buttons, text=tr("Завантажити файл на ПК", "Upload file to PC"), command=self.upload).pack(side="left", padx=5)
+        tk.Button(buttons, text=tr("Зберегти на комп'ютер", "Save to this PC"), command=self.download).pack(side="left", padx=5)
+        tk.Button(buttons, text=tr("Синхронізувати папку", "Sync folder"), command=self.sync_folder).pack(side="right")
+        tk.Button(buttons, text=tr("Автосинхронізація", "Auto sync"), command=self.start_auto_sync).pack(side="right", padx=6)
         self.auto_sync_stop = threading.Event()
         self.auto_sync_thread = None
         self.window.protocol("WM_DELETE_WINDOW", self.close_window)
-        self.status_var = tk.StringVar(value="Підключення...")
+        self.status_var = tk.StringVar(value=tr("Підключення...", "Connecting..."))
         tk.Label(self.window, textvariable=self.status_var, anchor="w", fg="#555").pack(
             fill="x", padx=14, pady=(0, 8)
         )
@@ -376,7 +376,7 @@ class RemoteFolderWindow:
             self.refresh()
 
     def upload(self):
-        local_path = filedialog.askopenfilename(parent=self.window, title="Оберіть файл для передавання")
+        local_path = filedialog.askopenfilename(parent=self.window, title=tr("Оберіть файл для передавання", "Choose a file to upload"))
         if not local_path:
             return
         name = os.path.basename(local_path)
@@ -418,12 +418,12 @@ class RemoteFolderWindow:
         self.status_var.set("Автосинхронізацію увімкнено. Інтервал: 60 секунд.")
 
     def sync_folder(self):
-        local_folder = filedialog.askdirectory(parent=self.window, title="Оберіть локальну папку для синхронізації")
+        local_folder = filedialog.askdirectory(parent=self.window, title=tr("Оберіть локальну папку для синхронізації", "Choose a local folder to sync"))
         if not local_folder:
             return
         choice = simpledialog.askstring(
             "Network Shared — Синхронізація",
-            "Режим: send — відправляти з цього ПК; receive — отримувати на цей ПК; two-way — двосторонньо.",
+            tr("Режим: send — відправляти з цього ПК; receive — отримувати на цей ПК; two-way — двосторонньо.", "Mode: send — upload from this PC; receive — download to this PC; two-way — synchronize both directions."),
             parent=self.window, initialvalue="two-way"
         )
         mode = (choice or "").strip().lower()
@@ -449,7 +449,7 @@ class RemoteFolderWindow:
             return
         target = filedialog.asksaveasfilename(
             parent=self.window, initialfile=entry["name"],
-            title="Зберегти файл на цьому комп'ютері"
+            title=tr("Зберегти файл на цьому комп'ютері", "Save file on this computer")
         )
         if not target:
             return
