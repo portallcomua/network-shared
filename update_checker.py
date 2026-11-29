@@ -53,8 +53,8 @@ def launch_update(download_url):
     batch = Path(tempfile.gettempdir()) / "network-shared-update.cmd"
     script = (
         "@echo off\r\n"
-        "set NEW=" + str(temp_exe) + "\r\n"
-        "set OLD=" + str(current) + "\r\n"
+        "set \"NEW=" + str(temp_exe) + "\"\r\n"
+        "set \"OLD=" + str(current) + "\"\r\n"
         "timeout /t 2 /nobreak >nul\r\n"
         "copy /y \"%NEW%\" \"%OLD%\" >nul 2>&1\r\n"
         "if errorlevel 1 (start \"\" \"%NEW%\") else (start \"\" \"%OLD%\")\r\n"
