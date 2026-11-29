@@ -92,22 +92,40 @@ def get_local_ip():
 
 
 def ensure_firewall_rules():
-    """Create inbound firewall rules after one Windows UAC approval."""
+    """Create/update LAN firewall rules only when they are missing or outdated."""
     if os.name != "nt" or not getattr(sys, "frozen", False):
         return
+    check = (
+        "$tcp=Get-NetFirewallRule -DisplayName 'Network Shared TCP' -ErrorAction SilentlyContinue;"
+        "$udp=Get-NetFirewallRule -DisplayName 'Network Shared UDP' -ErrorAction SilentlyContinue;"
+        "if($tcp -and $udp){$p=$tcp | Get-NetFirewallPortFilter;"
+        "if(($p.LocalPort -join ',') -eq '8080-8110'){exit 0}};exit 1"
+    )
+    try:
+        probe = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", check],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+        if probe.returncode == 0:
+            return
+    except Exception:
+        pass
     ps = (
-        "$rules=@(@{Name='Network Shared UDP';Protocol='UDP';Port='37020'},"
-        "@{Name='Network Shared TCP';Protocol='TCP';Port='8080-8110'});"
-        "foreach($r in $rules){if(-not (Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue)){"
-        "New-NetFirewallRule -DisplayName $r.Name -Direction Inbound -Action Allow "
-        "-Protocol $r.Protocol -LocalPort $r.Port -Profile Private,Domain | Out-Null}}"
+        "$old=Get-NetFirewallRule -DisplayName 'Network Shared TCP' -ErrorAction SilentlyContinue;"
+        "if($old){$old | Remove-NetFirewallRule};"
+        "$udp=Get-NetFirewallRule -DisplayName 'Network Shared UDP' -ErrorAction SilentlyContinue;"
+        "if(-not $udp){New-NetFirewallRule -DisplayName 'Network Shared UDP' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 37020 -Profile Private,Domain | Out-Null};"
+        "New-NetFirewallRule -DisplayName 'Network Shared TCP' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8080-8110' -Profile Private,Domain | Out-Null"
     )
     try:
         import base64
         encoded = base64.b64encode(ps.encode("utf-16le")).decode("ascii")
         outer = "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -EncodedCommand " + encoded + "'"
-        subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", outer],
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", outer],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
     except Exception:
         pass
 
