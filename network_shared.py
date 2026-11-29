@@ -469,7 +469,7 @@ class RemoteFolderWindow:
 class NetworkSharedApp:
     def __init__(self, root):
         self.root = root
-        self.root.title(f"Network Shared {APP_VERSION} — Локальна мережа")
+        self.root.title(f"Network Shared {APP_VERSION} — " + tr("Локальна мережа", "Local network"))
         self.root.geometry("760x840")
         self.root.minsize(650, 720)
         self.root.resizable(True, True)
@@ -576,7 +576,7 @@ class NetworkSharedApp:
 
         security_box = tk.LabelFrame(self.root, text="  3. " + tr("Налаштування доступу", "Access settings") + "  ", padx=10, pady=7)
         security_box.pack(fill="x", padx=16, pady=(0, 7))
-        self.pc_auth_var = tk.BooleanVar(value=False)
+        self.pc_auth_var = tk.BooleanVar(value=bool(load_settings().get("pc_auth_enabled", False)))
         tk.Checkbutton(security_box, text=tr("Вимагати пароль для підключення з іншого ПК", "Require a password for PC-to-PC connections"), variable=self.pc_auth_var, command=self.change_pc_auth).pack(anchor="w")
         security_actions = tk.Frame(security_box)
         security_actions.pack(fill="x", pady=(4, 0))
@@ -621,7 +621,7 @@ class NetworkSharedApp:
         self.update_button.pack(anchor="e", padx=18, pady=(0, 4))
 
         self.status_var = tk.StringVar(
-            value="Автоматично відкриваємо спільний доступ і шукаємо пристрої Wi-Fi..."
+            value=tr("Автоматично відкриваємо спільний доступ і шукаємо комп’ютери мережі...", "Starting file sharing and discovering computers on the network...")
         )
         tk.Label(
             self.root, textvariable=self.status_var, anchor="w",
@@ -742,6 +742,8 @@ class NetworkSharedApp:
 
     def change_pc_auth(self):
         enabled = bool(self.pc_auth_var.get())
+        from app_language import save_setting
+        save_setting("pc_auth_enabled", enabled)
         if enabled and not self.share_password:
             password = simpledialog.askstring("Захист ПК", "Створіть пароль для підключення між ПК (мінімум 12 символів):", parent=self.root, show="*")
             if not password or len(password) < 12:
@@ -853,6 +855,8 @@ class NetworkSharedApp:
         if folder:
             self.shared_folder = os.path.abspath(folder)
             self.folder_var.set(self.shared_folder)
+            if self.phone_portal:
+                self.start_phone_portal()
 
     def toggle_server(self):
         if self.is_running:
