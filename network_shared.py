@@ -121,7 +121,7 @@ def ensure_firewall_rules():
     try:
         import base64
         encoded = base64.b64encode(ps.encode("utf-16le")).decode("ascii")
-        outer = "Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -EncodedCommand " + encoded + "'"
+        outer = "Start-Process powershell -WindowStyle Hidden -Verb RunAs -ArgumentList '-NoProfile -WindowStyle Hidden -EncodedCommand " + encoded + "'"
         subprocess.Popen(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", outer],
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
