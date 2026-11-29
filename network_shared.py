@@ -13,7 +13,8 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, fetch_project_offer, open_ad, sync_webdav_folder, load_share_password, save_share_password
+from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, fetch_project_offer, fetch_project_license_status, open_ad, sync_webdav_folder, load_share_password, save_share_password
+from app_language import get_language, set_language, load_settings, tr
 from phone_portal import PhonePortal
 from update_checker import check_latest_release, launch_update
 from wsgidav.wsgidav_app import WsgiDAVApp
@@ -488,6 +489,9 @@ class NetworkSharedApp:
         self.phone_portal = None
         self.other_devices = []
         self.project_offer = None
+        self.language = get_language()
+        self.pro_email = str(load_settings().get("pro_email", ""))
+        self.is_pro = False
         self.tray = TrayController(
             lambda: self.root.after(0, self.show_window),
             lambda: self.root.after(0, self.toggle_server),
@@ -513,17 +517,23 @@ class NetworkSharedApp:
         self.tray.start()
 
     def _build_ui(self):
+        language_row = tk.Frame(self.root)
+        language_row.pack(fill="x", padx=18, pady=(8, 0))
+        tk.Label(language_row, text="Мова / Language:").pack(side="left")
+        self.language_var = tk.StringVar(value="Українська" if self.language == "uk" else "English")
+        language_menu = tk.OptionMenu(language_row, self.language_var, "Українська", "English", command=self.change_language)
+        language_menu.pack(side="left", padx=6)
         tk.Label(
             self.root, text="NETWORK SHARED",
             font=("Segoe UI", 17, "bold"), fg="#1557a6"
         ).pack(anchor="w", padx=18, pady=(14, 0))
         tk.Label(
             self.root,
-            text="Захищений обмін файлами між комп’ютерами в одній локальній мережі.",
+            text=tr("Обмін файлами та синхронізація між комп’ютерами в одній локальній мережі.", "File sharing and synchronization between computers on the same local network."),
             font=("Segoe UI", 9), fg="#555"
         ).pack(anchor="w", padx=20, pady=(0, 12))
 
-        share_box = tk.LabelFrame(self.root, text="  1. Моя спільна папка  ", padx=12, pady=9)
+        share_box = tk.LabelFrame(self.root, text="  1. " + tr("Моя спільна папка", "My shared folder") + "  ", padx=12, pady=9)
         share_box.pack(fill="x", padx=16, pady=5)
         self.folder_var = tk.StringVar(value=self.shared_folder)
         folder_row = tk.Frame(share_box)
@@ -531,25 +541,25 @@ class NetworkSharedApp:
         tk.Entry(folder_row, textvariable=self.folder_var, state="readonly").pack(
             side="left", fill="x", expand=True, ipady=4
         )
-        self.browse_btn = tk.Button(folder_row, text="Огляд...", command=self.choose_folder)
+        self.browse_btn = tk.Button(folder_row, text=tr("Огляд...", "Browse..."), command=self.choose_folder)
         self.browse_btn.pack(side="left", padx=(7, 0))
         self.toggle_btn = tk.Button(
-            share_box, text="▶  ВІДКРИТИ ДОСТУП ДО ПАПКИ",
+            share_box, text=tr("▶  ВІДКРИТИ ДОСТУП ДО ПАПКИ", "▶  START SHARING THIS FOLDER"),
             bg="#218838", fg="white", font=("Segoe UI", 10, "bold"),
             command=self.toggle_server, height=2
         )
         self.toggle_btn.pack(fill="x", pady=(9, 0))
-        self.server_status = tk.StringVar(value="Ваш комп'ютер поки не надає спільний доступ.")
+        self.server_status = tk.StringVar(value=tr("Ваш комп'ютер поки не надає спільний доступ.", "Your computer is not sharing a folder yet."))
         tk.Label(share_box, textvariable=self.server_status, anchor="w", fg="#555").pack(
             fill="x", pady=(6, 0)
         )
 
-        peers_box = tk.LabelFrame(self.root, text="  2. Комп'ютери у вашій Wi-Fi мережі  ", padx=12, pady=9)
+        peers_box = tk.LabelFrame(self.root, text="  2. " + tr("Комп'ютери у вашій мережі", "Computers on your network") + "  ", padx=12, pady=9)
         peers_box.pack(fill="both", expand=True, padx=16, pady=9)
         top = tk.Frame(peers_box)
         top.pack(fill="x", pady=(0, 6))
-        tk.Label(top, text="Програма автоматично шукає доступні комп'ютери.").pack(side="left")
-        tk.Button(top, text="↻ Оновити", command=self.refresh_peers).pack(side="right")
+        tk.Label(top, text=tr("Програма автоматично шукає доступні комп'ютери.", "The app automatically discovers available computers.")).pack(side="left")
+        tk.Button(top, text=tr("↻ Оновити", "↻ Refresh"), command=self.refresh_peers).pack(side="right")
         self.peer_list = tk.Listbox(
             peers_box, font=("Segoe UI", 10), height=8,
             selectmode=tk.SINGLE, activestyle="dotbox"
@@ -558,29 +568,29 @@ class NetworkSharedApp:
         self.peer_list.bind("<Double-Button-1>", self.connect_selected)
         self.peer_ids = []
         self.connect_btn = tk.Button(
-            peers_box, text="ПІДКЛЮЧИТИСЯ ДО ОБРАНОГО КОМП'ЮТЕРА",
+            peers_box, text=tr("ПІДКЛЮЧИТИСЯ ДО ОБРАНОГО КОМП'ЮТЕРА", "CONNECT TO SELECTED COMPUTER"),
             bg="#1557a6", fg="white", font=("Segoe UI", 10, "bold"),
             command=self.connect_selected, height=2
         )
         self.connect_btn.pack(fill="x", pady=(8, 0))
 
-        security_box = tk.LabelFrame(self.root, text="  3. Налаштування доступу  ", padx=10, pady=7)
+        security_box = tk.LabelFrame(self.root, text="  3. " + tr("Налаштування доступу", "Access settings") + "  ", padx=10, pady=7)
         security_box.pack(fill="x", padx=16, pady=(0, 7))
         self.pc_auth_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(security_box, text="Вимагати пароль для підключення з іншого ПК", variable=self.pc_auth_var, command=self.change_pc_auth).pack(anchor="w")
+        tk.Checkbutton(security_box, text=tr("Вимагати пароль для підключення з іншого ПК", "Require a password for PC-to-PC connections"), variable=self.pc_auth_var, command=self.change_pc_auth).pack(anchor="w")
         security_actions = tk.Frame(security_box)
         security_actions.pack(fill="x", pady=(4, 0))
-        tk.Button(security_actions, text="Налаштувати доступ із телефона", command=self.configure_phone_access).pack(side="left")
-        self.phone_status_var = tk.StringVar(value="Доступ із телефона: не налаштовано")
+        tk.Button(security_actions, text=tr("Налаштувати доступ із телефона", "Set up phone access"), command=self.configure_phone_access).pack(side="left")
+        self.phone_status_var = tk.StringVar(value=tr("Доступ із телефона: не налаштовано", "Phone access: not configured"))
         tk.Label(security_box, textvariable=self.phone_status_var, anchor="w", fg="#555").pack(fill="x", pady=(4, 0))
 
         self.autostart_var = tk.BooleanVar(value=False)
         tk.Checkbutton(self.root, text="Запускати Network Shared разом із Windows", variable=self.autostart_var, command=self.set_autostart).pack(anchor="w", padx=20)
 
-        self.offer_frame = tk.LabelFrame(self.root, text="  4. Тариф FREE / PRO  ", padx=10, pady=6)
+        self.offer_frame = tk.LabelFrame(self.root, text="  4. " + tr("Тариф FREE / PRO", "FREE / PRO plan") + "  ", padx=10, pady=6)
         self.offer_frame.pack(fill="x", padx=16, pady=(3, 6))
         self.offer_info_var = tk.StringVar(
-            value="FREE: до 2 пристроїв без обмеження строку. PRO: необмежена кількість пристроїв."
+            value=tr("FREE: до 2 комп’ютерів. PRO: необмежена кількість комп’ютерів і довічне використання.", "FREE: up to 2 computers. PRO: unlimited computers and lifetime use.")
         )
         tk.Label(self.offer_frame, textvariable=self.offer_info_var, anchor="w",
                  justify="left", wraplength=680, fg="#333").pack(fill="x")
@@ -592,6 +602,12 @@ class NetworkSharedApp:
             state="disabled", bg="#1557a6", fg="white", font=("Segoe UI", 9, "bold")
         )
         self.offer_button.pack(anchor="e", pady=(2, 0))
+        email_row = tk.Frame(self.offer_frame)
+        email_row.pack(fill="x", pady=(5, 0))
+        tk.Label(email_row, text=tr("Email покупки:", "Purchase email:")).pack(side="left")
+        self.pro_email_var = tk.StringVar(value=self.pro_email)
+        tk.Entry(email_row, textvariable=self.pro_email_var, width=32).pack(side="left", padx=6, fill="x", expand=True)
+        tk.Button(email_row, text=tr("Перевірити PRO", "Check PRO"), command=self.check_pro_status).pack(side="right")
 
         self.ad_frame = tk.Frame(self.root, bd=1, relief="groove", padx=8, pady=5)
         self.ad_image_label = tk.Label(self.ad_frame, cursor="hand2")
@@ -601,7 +617,7 @@ class NetworkSharedApp:
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
         self.ad_frame.pack_forget()
 
-        self.update_button = tk.Button(self.root, text="Перевірити оновлення", command=self.check_updates, bg="#eeeeee")
+        self.update_button = tk.Button(self.root, text=tr("Перевірити оновлення", "Check for updates"), command=self.check_updates, bg="#eeeeee")
         self.update_button.pack(anchor="e", padx=18, pady=(0, 4))
 
         self.status_var = tk.StringVar(
@@ -611,6 +627,38 @@ class NetworkSharedApp:
             self.root, textvariable=self.status_var, anchor="w",
             fg="#555", wraplength=610, justify="left"
         ).pack(fill="x", padx=20, pady=(0, 12))
+
+    def change_language(self, choice):
+        selected = "uk" if choice == "Українська" else "en"
+        set_language(selected)
+        messagebox.showinfo(tr("Мова", "Language"), tr("Мову змінено. Перезапустіть програму, щоб застосувати її до всіх вікон.", "Language changed. Restart the app to apply it to all windows."))
+        self.language = selected
+
+    def check_pro_status(self):
+        email = (self.pro_email_var.get() or "").strip()
+        if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
+            messagebox.showwarning(tr("Network Shared PRO", "Network Shared PRO"), tr("Вкажіть email, який використовували під час оплати.", "Enter the email address used for the purchase."))
+            return
+        self.pro_email = email
+        from app_language import save_setting
+        save_setting("pro_email", email)
+        self.offer_price_var.set(tr("Перевіряємо ліцензію...", "Checking license..."))
+        def worker():
+            status = fetch_project_license_status("https://uaserver.pp.ua", "network-shared", email)
+            self.root.after(0, lambda st=status: self.show_pro_status(st))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_pro_status(self, status):
+        self.is_pro = bool(status and status.get("premium"))
+        if self.is_pro:
+            state = status.get("state", "active")
+            expiry = tr("Довічно", "Lifetime") if status.get("lifetime") else tr("Активна ліцензія", "Active license")
+            self.offer_info_var.set(tr("Network Shared PRO активовано. Необмежена кількість комп’ютерів.", "Network Shared PRO is active. Unlimited computers.") + " " + expiry)
+            self.offer_price_var.set(tr("Статус PRO: ", "PRO status: ") + state)
+        else:
+            state = (status or {}).get("state", "unavailable")
+            self.offer_info_var.set(tr("FREE: до 2 комп’ютерів. Для безлімітного доступу активуйте PRO.", "FREE: up to 2 computers. Activate PRO for unlimited access."))
+            self.offer_price_var.set(tr("PRO не активовано: ", "PRO not active: ") + state)
 
     def show_window(self):
         self.root.deiconify()
@@ -732,7 +780,9 @@ class NetworkSharedApp:
     def load_project_offer(self):
         def worker():
             offer = fetch_project_offer(
-                "https://uaserver.pp.ua", "network-shared", locale="uk-UA"
+                "https://uaserver.pp.ua", "network-shared",
+                locale="uk-UA" if self.language == "uk" else "en-US",
+                email=self.pro_email
             )
             self.root.after(0, lambda data=offer: self.show_project_offer(data))
         threading.Thread(target=worker, daemon=True).start()
