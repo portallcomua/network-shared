@@ -30,6 +30,22 @@ DISCOVERY_INTERVAL = 3
 PEER_TIMEOUT = 12
 
 
+def is_store_packaged():
+    """Return True when running with an MSIX package identity."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        length = ctypes.c_uint32(0)
+        result = ctypes.windll.kernel32.GetCurrentPackageFullName(
+            ctypes.byref(length), None
+        )
+        # ERROR_INSUFFICIENT_BUFFER means a package identity is present.
+        return result == 122
+    except Exception:
+        return False
+
+
 def application_dir():
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
@@ -41,7 +57,8 @@ def resource_path(relative_path):
 
 
 def create_desktop_shortcut():
-    if not getattr(sys, "frozen", False):
+    # MSIX registers its own shortcuts; its install directory is read-only.
+    if is_store_packaged() or not getattr(sys, "frozen", False):
         return
     exe_path = os.path.abspath(sys.executable)
     desktop = os.path.join(os.path.expanduser("~"), "Desktop")
@@ -92,8 +109,8 @@ def get_local_ip():
 
 
 def ensure_firewall_rules():
-    """Create/update LAN firewall rules only when they are missing or outdated."""
-    if os.name != "nt" or not getattr(sys, "frozen", False):
+    """Standalone builds use PowerShell; MSIX declares firewall rules in its manifest."""
+    if is_store_packaged() or os.name != "nt" or not getattr(sys, "frozen", False):
         return
     check = (
         "$tcp=Get-NetFirewallRule -DisplayName 'Network Shared TCP' -ErrorAction SilentlyContinue;"
@@ -527,7 +544,9 @@ class NetworkSharedApp:
             lambda: self.root.after(0, self.exit_app),
             lambda: self.root.after(0, self.open_pro_checkout),
         )
-        self.shared_folder = os.path.join(application_dir(), "SharedDisk")
+        # MSIX installation directories are read-only. Keep user files in per-user AppData.
+        user_data = os.environ.get("APPDATA") or os.path.expanduser("~")
+        self.shared_folder = os.path.join(user_data, "NetworkShared", "SharedDisk")
         os.makedirs(self.shared_folder, exist_ok=True)
         ensure_firewall_rules()
         self.discovery = NetworkDiscovery()
@@ -718,6 +737,12 @@ class NetworkSharedApp:
             messagebox.showerror("Network Shared", f"Не вдалося змінити автозапуск: {exc}")
 
     def check_updates(self):
+        if is_store_packaged():
+            self.status_var.set(tr(
+                "Оновлення версії Microsoft Store встановлюються автоматично через Store.",
+                "Microsoft Store edition updates are delivered automatically through the Store."
+            ))
+            return
         def worker():
             result = check_latest_release(APP_VERSION)
             self.root.after(0, lambda r=result: self.show_update_result(r))
