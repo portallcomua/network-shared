@@ -512,6 +512,8 @@ class NetworkSharedApp:
         self.root.after(2200, self.load_ad_banner)
         self.root.after(2600, self.load_project_offer)
         self.root.after(3200, self.check_updates)
+        if self.pro_email:
+            self.root.after(3400, self.check_pro_status)
         if self.share_password:
             self.root.after(3800, self.start_phone_portal)
         self.tray.start()
@@ -893,8 +895,7 @@ class NetworkSharedApp:
                     },
                     "simple_dc": {"user_mapping": {"*": (
                         {"network": {"password": self.share_password or "", "roles": ["editor"]}}
-                        if self.pc_auth_var.get() else
-                        {"anonymous": {"password": "", "roles": ["editor"]}}
+                        if self.pc_auth_var.get() else True
                     )}},
                     "dir_browser": {"enable": False},
                     "verbose": 0,
@@ -1018,8 +1019,15 @@ class NetworkSharedApp:
         index = selection[0]
         if index >= len(self.peer_ids):
             return
+        peers_now = self.discovery.get_peers()
+        if not self.is_pro and len(peers_now) >= 2:
+            messagebox.showinfo(
+                "Network Shared PRO",
+                "У версії FREE можна підключити до одного іншого комп’ютера (2 комп’ютери разом). Для підключення до третього введіть email покупки та активуйте PRO."
+            )
+            return
         peer_id = self.peer_ids[index]
-        peer = next((item for item in self.discovery.get_peers() if item["id"] == peer_id), None)
+        peer = next((item for item in peers_now if item["id"] == peer_id), None)
         if not peer:
             self.refresh_peers()
             messagebox.showwarning("Network Shared", "Комп'ютер більше не доступний у мережі.")
