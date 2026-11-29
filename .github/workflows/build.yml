@@ -42,6 +42,69 @@ jobs:
           name: Network-Shared-Windows
           path: dist/Network-Shared.exe
 
+
+      - name: Build Microsoft Store MSIX
+        shell: pwsh
+        env:
+          STORE_IDENTITY_NAME: ${{ vars.STORE_PACKAGE_IDENTITY_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $identityName = $env:STORE_IDENTITY_NAME
+          $publisher = $env:STORE_PUBLISHER
+          $publisherDisplayName = $env:STORE_PUBLISHER_DISPLAY_NAME
+
+          # Fallback values make a preview only. They are not valid for Partner Center submission.
+          if ([string]::IsNullOrWhiteSpace($identityName)) { $identityName = "UAServer.NetworkShared.PREVIEW" }
+          if ([string]::IsNullOrWhiteSpace($publisher)) { $publisher = "CN=UAServer PREVIEW" }
+          if ([string]::IsNullOrWhiteSpace($publisherDisplayName)) { $publisherDisplayName = "UAServer PREVIEW" }
+
+          $stage = Join-Path $env:GITHUB_WORKSPACE "store-stage"
+          $assets = Join-Path $stage "Assets"
+          New-Item -ItemType Directory -Force -Path $assets | Out-Null
+          Copy-Item "dist/Network-Shared.exe" (Join-Path $stage "Network-Shared.exe")
+
+          python -c "from PIL import Image; im=Image.open('icon.ico').convert('RGBA'); [(im.resize((s,s),Image.Resampling.LANCZOS).save('store-stage/Assets/'+n+'.png')) for s,n in [(50,'StoreLogo'),(150,'Square150x150Logo'),(44,'Square44x44Logo')]]"
+
+          $manifest = Get-Content "store/Package.appxmanifest.template" -Raw
+          $manifest = $manifest.Replace("__IDENTITY_NAME__", $identityName)
+          $manifest = $manifest.Replace("__PUBLISHER__", $publisher)
+          $manifest = $manifest.Replace("__PUBLISHER_DISPLAY_NAME__", $publisherDisplayName)
+          [System.IO.File]::WriteAllText((Join-Path $stage "AppxManifest.xml"), $manifest, [System.Text.UTF8Encoding]::new($false))
+
+          $kits = Join-Path ${env:ProgramFiles(x86)} "Windows Kits/10/bin"
+          $makeappx = Get-ChildItem (Join-Path $kits "*/x64/makeappx.exe") | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $signtool = Get-ChildItem (Join-Path $kits "*/x64/signtool.exe") | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $makeappx -or -not $signtool) { throw "Windows SDK MakeAppx or SignTool was not found." }
+
+          $msix = Join-Path $env:GITHUB_WORKSPACE "dist/Network-Shared-Store.msix"
+          & $makeappx pack /d $stage /p $msix /o
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx pack failed: $LASTEXITCODE" }
+
+          # Partner Center requires the manifest Publisher to match the signing certificate subject.
+          # The Store will re-sign accepted packages for end users.
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -FriendlyName "Network Shared Store CI" -CertStoreLocation "Cert:\\CurrentUser\\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+          $pfxPasswordText = ([guid]::NewGuid().ToString("N") + "Aa1!")
+          $pfxPassword = ConvertTo-SecureString -String $pfxPasswordText -Force -AsPlainText
+          $pfx = Join-Path $env:RUNNER_TEMP "network-shared-store-ci.pfx"
+          Export-PfxCertificate -Cert $cert -FilePath $pfx -Password $pfxPassword | Out-Null
+          & $signtool sign /fd SHA256 /f $pfx /p $pfxPasswordText $msix
+          if ($LASTEXITCODE -ne 0) { throw "SignTool failed: $LASTEXITCODE" }
+
+          & $makeappx validate /p $msix
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx validation failed: $LASTEXITCODE" }
+
+          if ($identityName -like "*.PREVIEW" -or $publisher -like "*PREVIEW*") {
+            Write-Warning "Preview MSIX only: configure STORE_PACKAGE_IDENTITY_NAME, STORE_PUBLISHER and STORE_PUBLISHER_DISPLAY_NAME from Partner Center before submission."
+          }
+
+      - name: Save Microsoft Store MSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Network-Shared-Store-MSIX
+          path: dist/Network-Shared-Store.msix
+          if-no-files-found: error
+
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
