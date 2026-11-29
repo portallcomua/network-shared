@@ -95,7 +95,7 @@ def ensure_firewall_rules():
         return
     ps = (
         "$rules=@(@{Name='Network Shared UDP';Protocol='UDP';Port='37020'},"
-        "@{Name='Network Shared TCP';Protocol='TCP';Port='8080-8099'});"
+        "@{Name='Network Shared TCP';Protocol='TCP';Port='8080-8110'});"
         "foreach($r in $rules){if(-not (Get-NetFirewallRule -DisplayName $r.Name -ErrorAction SilentlyContinue)){"
         "New-NetFirewallRule -DisplayName $r.Name -Direction Inbound -Action Allow "
         "-Protocol $r.Protocol -LocalPort $r.Port -Profile Private,Domain | Out-Null}}"
