@@ -1,68 +1,46 @@
-# Network Shared 2.4.0
+# Network Shared 2.5.0
 
-Windows application for protected file sharing and folder synchronization on one private Wi-Fi/Ethernet LAN.
+Windows application for simple file sharing between PCs on the same private Wi-Fi/Ethernet network, with a separate protected browser for phones.
 
-## Included in 2.3.0
+## What is included
 
-- Password-protected WebDAV sharing using HTTP Digest authentication (no anonymous share).
-- Share password is stored encrypted for the current Windows user with Windows DPAPI.
-- Tray icon: open the window, pause/resume sharing, or exit.
-- Optional Windows user autostart; starts hidden in the tray after first-time password setup.
-- Network Shared peer discovery by UDP broadcast.
-- Additional LAN discovery using the Windows ARP table, bounded private-subnet ping scan, and SSDP multicast responses (many smart TVs/media devices).
-- Remote file browser with upload and download.
-- Manual folder synchronization modes: `send`, `receive`, and `two-way`.
-- Sync does not propagate deletions. When replacing local files in two-way mode, prior local copies are kept in `.NetworkShared-Versions`.
-- UA Project Manager ad integration reads the public endpoint `/wp-json/uapm/v1/ad/network-shared`; the banner appears only when the matching UAPM project and active ad block exist.
-- FREE/PRO offer panel reads the public Pay Box service endpoint `/wp-json/upb/v1/service?service=network-shared&locale=uk-UA`.
-- PRO price and hosted Freemius checkout link are read from UA Project Manager; the Windows app contains no Freemius SDK and receives no Freemius secret/API keys.
-- Ukrainian price is displayed in UAH using the NBU exchange-rate conversion performed by UA Project Manager.
-- Tray menu includes a separate **Оплатити Network Shared PRO** item.
+- Select a folder on each PC and start sharing with one click.
+- Automatic UDP discovery of other running Network Shared PCs. Only actual Network Shared peers appear in the connection list; routers and unrelated LAN devices are not presented as shareable computers.
+- PC-to-PC password is optional. It can be enabled in Access settings; when disabled, WebDAV sharing uses anonymous access on the trusted private LAN.
+- Phone access is a separate, password-protected, read-only web browser. It is restricted to the selected shared folder and does not expose the rest of the PC. The phone password is stored using Windows DPAPI.
+- Remote file manager supports browsing, downloading and uploading files between PCs.
+- Manual synchronization and optional background two-way synchronization every 60 seconds. Deletions are intentionally not propagated. The existing sync engine preserves local conflict copies in `.NetworkShared-Versions`; automatic mode is a periodic sync, not a real-time filesystem watcher.
+- Ukrainian/English selection, automatically detected from Windows UI language on first launch. The choice is saved and applies after restart.
+- Windows tray mode and optional autostart.
+- Hidden PowerShell helper processes and firewall rules restricted to Private/Domain networks. Windows may still show a one-time UAC prompt to create firewall rules.
+- UA Project Manager / Pay Box integration: live PRO price and hosted Freemius checkout URL; purchaser email can be checked against the public Pay Box license-status endpoint.
+- Dynamic advertisement banner from UA Project Manager.
+- GitHub Releases updater. The updater downloads the EXE release asset and replaces/restarts the installed EXE where Windows permissions allow.
 
 ## First start
 
-1. Install/run the same EXE on each Windows PC that should share folders.
-2. On first launch, create the share password (minimum 12 characters). The password is stored with Windows DPAPI for the current Windows account.
-3. Select the shared folder and keep sharing enabled.
-4. On another PC, select the discovered Network Shared peer, enter the share password, and open its shared folder.
-5. To synchronize, open a peer and choose **Синхронізувати папку**. Select a local folder and mode:
-   - `send`: local folder is the source; files are sent to the remote share.
-   - `receive`: remote share is the source; files are downloaded locally.
-   - `two-way`: newer files are copied in either direction; overwritten local versions are backed up.
-6. Enable **Запускати Network Shared разом із Windows** to register a hidden startup launch. Closing the window minimizes the app to the tray; use the tray menu to exit.
+1. Run the same EXE on both Windows PCs.
+2. Select the folder to share on each PC.
+3. Leave the PC password checkbox off for a trusted home LAN, or enable it and set a password.
+4. Click Open sharing on each PC. The other running Network Shared PC should appear in the peer list.
+5. Select the peer and connect.
+6. To access files from a phone, choose Set up phone access, set a password, then open the displayed local IP and port on the phone while it is connected to the same Wi-Fi. Enter the phone password when prompted.
+7. For periodic sync, open a peer, select Auto sync, choose a local folder and confirm. The interval is 60 seconds.
 
 ## Network requirements
 
-- Devices must be on the same private LAN/subnet.
-- Router AP/client isolation and guest Wi-Fi must be disabled.
+- Both PCs and the phone must be on the same private LAN/Wi-Fi.
+- Disable guest Wi-Fi/client isolation.
 - Windows network profile should be Private or Domain.
-- UDP 37020 is used by Network Shared discovery; TCP 8080–8099 by protected WebDAV sharing.
-- SSDP discovery uses UDP multicast 239.255.255.250:1900.
-- A sleeping device, a host blocking ICMP, or a router filtering multicast/broadcast may not appear in the general device scan.
-- General device discovery does not grant file access to phones, TVs, printers or other devices. They must expose a compatible service and require their own credentials/permissions.
+- UDP 37020 is used for PC discovery; TCP 8080–8099 for PC WebDAV; TCP 8100–8110 for phone browser access.
+- Do not forward these ports to the Internet. The phone portal uses HTTP on the local LAN; use it only on a trusted network.
 
-## Security notes
+## PRO configuration
 
-- Do not forward Network Shared ports to the Internet.
-- Use a trusted private network and a strong unique password.
-- Windows DPAPI password storage is tied to the Windows user account on that PC.
-- The app firewall rule is restricted to Private/Domain profiles.
+Create or update the `network-shared` service in UA Project Manager → Pay Box and configure the Freemius Product ID, Plan ID, and hosted checkout URL. The application does not contain Freemius SDK or secret keys. Enter the purchaser email in the app and press Check PRO to query the public Pay Box status endpoint.
 
-## Current scope / not yet enabled
-
-- FREE/PRO device entitlement enforcement is not enabled yet. The application now displays the server-configured FREE/PRO offer and opens the hosted Freemius checkout. The 2-device FREE limit and unlimited PRO entitlement still require server-side device registration/verification before they can be securely enforced.
-- Folder sync is user-started, not a continuously running background sync service. It intentionally does not propagate deletions; it is a conservative transfer workflow for testing.
-- The UA Project Manager project slug `network-shared` must exist and have an active ad block configured. If it does not, the app hides the ad area.
+Important: the public email-status check confirms the account entitlement but does not yet provide tamper-resistant per-device registration. Do not treat the FREE two-computer limit as server-enforced until device registration is added to the UA Project Manager API.
 
 ## Build
 
-GitHub Actions builds the Windows EXE after each push:
-Actions → latest successful run → Artifacts → `Network-Shared-Windows`.
-
-Local build:
-
-```bash
-python -m pip install -r requirements.txt
-python -m py_compile network_shared.py network_features.py
-pyinstaller --noconfirm --clean --noconsole --onefile --collect-all wsgidav --collect-all cheroot --collect-all requests --collect-all pystray --collect-all PIL --icon=icon.ico --add-data "icon.ico;." --name Network-Shared network_shared.py
-```
+GitHub Actions validates Python syntax and builds `Network-Shared.exe` on pushes to `main` and `feature/**`. Successful runs publish the `Network-Shared-Windows` artifact. Pushes to `main` also publish a GitHub Release with the EXE asset, which is used by the in-app updater.
