@@ -696,8 +696,11 @@ class NetworkSharedApp:
         self.status_var.set("Перевіряємо оновлення на GitHub...")
 
     def show_update_result(self, result):
-        if not result or not result.get("available"):
-            self.status_var.set("Встановлено останню доступну версію Network Shared.")
+        if not result:
+            self.status_var.set(tr("Не вдалося перевірити оновлення або ще немає опублікованого релізу.", "Could not check updates or no GitHub release has been published yet."))
+            return
+        if not result.get("available"):
+            self.status_var.set(tr("Встановлено останню доступну версію Network Shared.", "You are using the latest available Network Shared version."))
             return
         if result.get("download_url"):
             if messagebox.askyesno("Network Shared", f"Доступна версія {result.get('version')}. Завантажити та встановити оновлення?"):
