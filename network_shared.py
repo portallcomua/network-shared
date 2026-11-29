@@ -4,6 +4,7 @@ import json
 import time
 import uuid
 import socket
+import ipaddress
 import threading
 import subprocess
 import tkinter as tk
@@ -13,7 +14,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, fetch_project_offer, fetch_project_license_status, open_ad, sync_webdav_folder, load_share_password, save_share_password
+from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, fetch_project_offer, fetch_project_license_status, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
 from app_language import get_language, set_language, load_settings, tr
 from phone_portal import PhonePortal
 from update_checker import check_latest_release, launch_update
@@ -168,7 +169,17 @@ class NetworkDiscovery:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            sock.sendto(data, ("255.255.255.255", DISCOVERY_PORT))
+            targets = {"255.255.255.255"}
+            for _local_ip, network_text in _private_ipv4_interfaces():
+                try:
+                    targets.add(str(ipaddress.ip_network(network_text, strict=False).broadcast_address))
+                except ValueError:
+                    continue
+            for target in targets:
+                try:
+                    sock.sendto(data, (target, DISCOVERY_PORT))
+                except OSError:
+                    continue
         except OSError:
             pass
         finally:
