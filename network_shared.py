@@ -725,6 +725,16 @@ class NetworkSharedApp:
         self.root.destroy()
 
     def set_autostart(self):
+        if is_store_packaged():
+            self.autostart_var.set(False)
+            messagebox.showinfo(
+                "Network Shared",
+                tr(
+                    "Автозапуск буде додано окремо через механізм Microsoft Store. У цій Store-збірці він поки вимкнений.",
+                    "Startup launch will be added through the Microsoft Store startup-task mechanism. It is disabled in this Store build for now."
+                )
+            )
+            return
         try:
             if self.autostart_var.get():
                 enable_autostart(os.path.abspath(sys.executable))
