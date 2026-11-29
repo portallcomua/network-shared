@@ -194,12 +194,13 @@ def fetch_project_ad(base_url, project="network-shared", timeout=6):
         return None
 
 
-def fetch_project_offer(base_url, project="network-shared", locale="uk-UA", timeout=8):
+def fetch_project_offer(base_url, project="network-shared", locale="uk-UA", email="", timeout=8):
     """Fetch public plan details and hosted Freemius checkout URL from UA Project Manager."""
     from urllib.parse import urlencode
-    url = base_url.rstrip("/") + "/wp-json/upb/v1/service?" + urlencode({
-        "service": project, "locale": locale
-    })
+    params = {"service": project, "locale": locale}
+    if email:
+        params["email"] = email
+    url = base_url.rstrip("/") + "/wp-json/upb/v1/service?" + urlencode(params)
     try:
         import requests
         response = requests.get(
@@ -529,3 +530,30 @@ def load_share_password():
         return ctypes.string_at(target.pbData, target.cbData).decode("utf-8")
     finally:
         kernel.LocalFree(target.pbData)
+
+
+
+def fetch_project_license_status(base_url, project="network-shared", email="", timeout=8):
+    """Check the public UA Pay Box Freemius entitlement for a purchaser email."""
+    from urllib.parse import urlencode
+    import requests
+    if not email or "@" not in email:
+        return {"premium": False, "state": "email_required"}
+    url = base_url.rstrip("/") + "/wp-json/upb/v1/status?" + urlencode({
+        "service": project, "email": email
+    })
+    try:
+        response = requests.get(url, timeout=timeout, headers={
+            "Accept": "application/json", "User-Agent": "Network-Shared/2.5"
+        })
+        response.raise_for_status()
+        data = response.json()
+        return {
+            "premium": bool(data.get("premium")),
+            "state": str(data.get("state") or "free"),
+            "expires": int(data.get("expires") or 0),
+            "lifetime": bool(data.get("lifetime")),
+            "checkout_url": str(data.get("checkout_url") or ""),
+        }
+    except Exception:
+        return {"premium": False, "state": "unavailable"}
