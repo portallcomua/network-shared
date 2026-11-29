@@ -507,7 +507,6 @@ class NetworkSharedApp:
 
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.root.after(700, self.start_server)
         self.root.after(1000, self.refresh_peers)
         self.root.after(2200, self.load_ad_banner)
         self.root.after(2600, self.load_project_offer)
@@ -623,7 +622,7 @@ class NetworkSharedApp:
         self.update_button.pack(anchor="e", padx=18, pady=(0, 4))
 
         self.status_var = tk.StringVar(
-            value=tr("Автоматично відкриваємо спільний доступ і шукаємо комп’ютери мережі...", "Starting file sharing and discovering computers on the network...")
+            value=tr("Оберіть папку та натисніть «Відкрити доступ до папки».", "Choose a folder and click Start sharing.")
         )
         tk.Label(
             self.root, textvariable=self.status_var, anchor="w",
@@ -1006,7 +1005,7 @@ class NetworkSharedApp:
             elif self.is_running:
                 self.status_var.set("Спільна папка відкрита. Очікуємо інший комп'ютер...")
             else:
-                self.status_var.set("Запускаємо спільний доступ...")
+                self.status_var.set(tr("Оберіть папку та натисніть «Відкрити доступ до папки».", "Choose a folder and click Start sharing."))
         elif self.status_var.get().startswith("Комп'ютерів поки не знайдено"):
             self.status_var.set(f"Знайдено комп'ютерів: {len(peers)}. Оберіть потрібний і натисніть «Підключитися».")
         self.root.after(1000, self.refresh_peers)
