@@ -586,7 +586,7 @@ class NetworkSharedApp:
         )
         self.root.after(5000, self.sync_manager.start)
         if bool(load_settings().get("auto_share", False)):
-            self.root.after(6500, self.start_server)
+            self.root.after(6500, self._start_auto_share_if_enabled)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(1000, self.refresh_peers)
         self.root.after(2200, self.load_ad_banner)
@@ -776,6 +776,10 @@ class NetworkSharedApp:
             self.phone_portal = None
         self.tray.stop()
         self.root.destroy()
+
+    def _start_auto_share_if_enabled(self):
+        if getattr(self, "auto_share_var", None) and self.auto_share_var.get() and not self.is_running:
+            self.start_server()
 
     def set_auto_share(self):
         save_setting("auto_share", bool(self.auto_share_var.get()))
