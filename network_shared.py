@@ -1116,17 +1116,21 @@ class NetworkSharedApp:
         domain = self.pro_domain
 
         def worker():
-            result = register_network_device(
-                "https://uaserver.pp.ua",
-                "network-shared",
-                device_id,
-                group_id,
-                device_name=socket.gethostname(),
-                app_version=APP_VERSION,
-                email=email,
-                domain=domain,
-            )
-            self._registration_lock.release()
+            try:
+                result = register_network_device(
+                    "https://uaserver.pp.ua",
+                    "network-shared",
+                    device_id,
+                    group_id,
+                    device_name=socket.gethostname(),
+                    app_version=APP_VERSION,
+                    email=email,
+                    domain=domain,
+                )
+            except Exception as exc:
+                result = {"success": False, "unavailable": True, "message": str(exc)}
+            finally:
+                self._registration_lock.release()
             try:
                 self.root.after(
                     0,
@@ -1144,8 +1148,7 @@ class NetworkSharedApp:
             return
         self.device_registration_checked = True
         if result and result.get("success"):
-            if result.get("premium"):
-                self.is_pro = True
+            self.is_pro = bool(result.get("premium"))
             allowed = bool(result.get("allowed", True))
             self.device_count = int(result.get("device_count") or 1)
             self.device_limit_blocked = not allowed and not self.is_pro
