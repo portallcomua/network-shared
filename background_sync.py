@@ -210,6 +210,9 @@ class BackgroundSyncManager:
         )
         self._thread.start()
 
+    def wake(self):
+        self._wake.set()
+
     def stop(self):
         self._stop.set()
         self._wake.set()
