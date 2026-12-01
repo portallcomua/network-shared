@@ -12,6 +12,32 @@ from urllib.parse import unquote, urlsplit
 from app_language import tr
 
 
+def parse_byte_range(header, size):
+    """Parse one HTTP byte range. Return (start, end), or None if invalid."""
+    size = max(0, int(size))
+    if not header:
+        return (0, size - 1)
+    if not str(header).startswith("bytes=") or "," in str(header):
+        return None
+    spec = str(header)[6:].strip()
+    if "-" not in spec:
+        return None
+    first, last = spec.split("-", 1)
+    try:
+        if first == "":
+            suffix = int(last)
+            if suffix <= 0 or size == 0:
+                return None
+            return (max(0, size - suffix), size - 1)
+        start = int(first)
+        end = int(last) if last else size - 1
+    except ValueError:
+        return None
+    if start < 0 or start >= size or end < start:
+        return None
+    return (start, min(end, size - 1))
+
+
 class PhonePortal:
     def __init__(self, root, password, port_start=8100, port_end=8110):
         self.root = Path(root).resolve()
@@ -111,21 +137,64 @@ class PhonePortal:
                 self.end_headers()
                 self.wfile.write(data)
 
-            def _file(self, path):
+            def do_HEAD(self):
+                if not self._authorized():
+                    self._deny()
+                    return
+                raw_path = unquote(urlsplit(self.path).path)
+                target = (portal.root / raw_path.lstrip("/")).resolve()
+                try:
+                    target.relative_to(portal.root)
+                except ValueError:
+                    self.send_error(403)
+                    return
+                if target.is_file():
+                    self._file(target, head_only=True)
+                else:
+                    self.send_error(404)
+
+            def _file(self, path, head_only=False):
                 try:
                     size = path.stat().st_size
                     content_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
-                    self.send_response(200)
+                    requested_range = self.headers.get("Range")
+                    byte_range = parse_byte_range(requested_range, size)
+                    if byte_range is None:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    start, end = byte_range
+                    length = max(0, end - start + 1)
+                    partial = bool(requested_range)
+                    self.send_response(206 if partial else 200)
                     self.send_header("Content-Type", content_type)
-                    self.send_header("Content-Length", str(size))
-                    self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + __import__("urllib.parse", fromlist=["quote"]).quote(path.name))
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Length", str(length))
+                    if partial:
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    disposition = "inline" if (
+                        content_type.startswith(("video/", "audio/", "image/"))
+                        or content_type == "application/pdf"
+                    ) else "attachment"
+                    self.send_header(
+                        "Content-Disposition",
+                        disposition + "; filename*=UTF-8''"
+                        + __import__("urllib.parse", fromlist=["quote"]).quote(path.name)
+                    )
                     self.end_headers()
+                    if head_only or length <= 0:
+                        return
                     with path.open("rb") as stream:
-                        while True:
-                            chunk = stream.read(256 * 1024)
+                        stream.seek(start)
+                        remaining = length
+                        while remaining:
+                            chunk = stream.read(min(256 * 1024, remaining))
                             if not chunk:
                                 break
                             self.wfile.write(chunk)
+                            remaining -= len(chunk)
                 except (OSError, BrokenPipeError):
                     return
 
