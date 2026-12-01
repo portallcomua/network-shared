@@ -1168,8 +1168,8 @@ class NetworkSharedApp:
                 "«Відкрити доступ до папки»."
             )
             return
-        active_peers = [item for item in peers_now if item.get("sharing")]
-        if not self.is_pro and len(active_peers) >= 2:
+        online_peers = peers_now
+        if not self.is_pro and len(online_peers) >= 2:
             messagebox.showinfo(
                 "Network Shared PRO",
                 "У версії FREE можна працювати у мережі з двома комп’ютерами разом. "
