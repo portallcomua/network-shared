@@ -303,6 +303,8 @@ def _remote_tree(base_url, auth):
     import requests
     from datetime import timezone
     from email.utils import parsedate_to_datetime
+    from urllib.parse import unquote, urlparse
+    base_path = _safe_relative(unquote(urlparse(base_url).path))
     tree, queue, visited = {}, [""], set()
     while queue:
         folder = queue.pop(0)
@@ -317,11 +319,16 @@ def _remote_tree(base_url, auth):
         )
         response.raise_for_status()
         from xml.etree import ElementTree as ET
-        from urllib.parse import unquote, urlparse
         root = ET.fromstring(response.content)
         for item in root.findall(".//{DAV:}response"):
             href = item.findtext("{DAV:}href", "")
-            rel = _safe_relative(unquote(urlparse(href).path))
+            full_rel = _safe_relative(unquote(urlparse(href).path))
+            if base_path:
+                if full_rel == base_path or not full_rel.startswith(base_path + "/"):
+                    continue
+                rel = full_rel[len(base_path) + 1:]
+            else:
+                rel = full_rel
             if not rel or rel == folder:
                 continue
             prefix = folder + "/" if folder else ""
