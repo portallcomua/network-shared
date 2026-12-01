@@ -13,6 +13,20 @@ from app_language import load_settings, save_setting
 from network_features import sync_webdav_folder
 
 
+def _valid_remote_folder_name(value):
+    name = str(value or "").strip()
+    if not name or name in (".", "..") or len(name) > 80:
+        return False
+    if any(ord(char) < 32 or char in '<>:"/\\|?*' for char in name):
+        return False
+    if name.endswith((".", " ")):
+        return False
+    reserved = {"CON", "PRN", "AUX", "NUL"}
+    reserved.update("COM" + str(i) for i in range(1, 10))
+    reserved.update("LPT" + str(i) for i in range(1, 10))
+    return name.split(".", 1)[0].upper() not in reserved
+
+
 class BackgroundSyncManager:
     """Runs saved two-way sync profiles independently of remote file windows."""
 
@@ -50,14 +64,8 @@ class BackgroundSyncManager:
                 continue
             seen.add(key)
             remote_subfolder = str(item.get("remote_subfolder") or "").strip()
-            if (
-                not remote_subfolder
-                or remote_subfolder in (".", "..")
-                or "/" in remote_subfolder
-                or "\\" in remote_subfolder
-            ):
+            if not _valid_remote_folder_name(remote_subfolder):
                 remote_subfolder = ""
-            remote_subfolder = remote_subfolder[:80]
             cleaned.append({
                 "peer_id": peer_id,
                 "local_folder": folder,
@@ -187,14 +195,8 @@ class BackgroundSyncManager:
         if not peer_id:
             raise ValueError("Не визначено комп’ютер для синхронізації.")
         remote_subfolder = str(remote_subfolder or folder.name or "Shared").strip()
-        if (
-            not remote_subfolder
-            or remote_subfolder in (".", "..")
-            or "/" in remote_subfolder
-            or "\\" in remote_subfolder
-        ):
-            raise ValueError("Назва папки на віддаленому комп’ютері має бути одним ім’ям без шляхів.")
-        remote_subfolder = remote_subfolder[:80]
+        if not _valid_remote_folder_name(remote_subfolder):
+            raise ValueError("Вкажіть коректну назву папки: без \\ / : * ? \" < > | та зарезервованих імен Windows.")
         profile = {
             "peer_id": peer_id,
             "local_folder": str(folder),
