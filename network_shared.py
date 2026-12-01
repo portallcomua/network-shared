@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, is_autostart_enabled, fetch_project_ad, fetch_project_offer, fetch_project_license_status, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
+from network_features import TrayController, discover_lan_devices, enable_autostart, is_autostart_enabled, fetch_project_ad, fetch_project_offer, fetch_project_license_status, create_privat_payment_request, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
 from app_language import get_language, set_language, load_settings, save_setting, tr
 from device_identity import get_stable_device_id
 from phone_portal import PhonePortal
@@ -558,6 +558,7 @@ class NetworkSharedApp:
         self.project_offer = None
         self.language = get_language()
         self.pro_email = str(load_settings().get("pro_email", ""))
+        self.pro_domain = str(load_settings().get("pro_domain", ""))
         self.is_pro = False
         self.tray = TrayController(
             lambda: self.root.after(0, self.show_window),
@@ -696,10 +697,20 @@ class NetworkSharedApp:
             state="disabled", bg="#1557a6", fg="white", font=("Segoe UI", 9, "bold")
         )
         self.offer_button.pack(anchor="e", pady=(2, 0))
+        self.privat_button = tk.Button(
+            self.offer_frame,
+            text=tr("ОПЛАТИТИ ЧЕРЕЗ ПРИВАТ КОНВЕРТ", "PAY WITH PRIVAT KONVERT"),
+            command=self.open_privat_payment,
+            state="disabled",
+            bg="#2f7d32",
+            fg="white",
+            font=("Segoe UI", 9, "bold"),
+        )
+        self.privat_button.pack(anchor="e", pady=(3, 0))
         email_row = tk.Frame(self.offer_frame)
         email_row.pack(fill="x", pady=(5, 0))
-        tk.Label(email_row, text=tr("Email покупки:", "Purchase email:")).pack(side="left")
-        self.pro_email_var = tk.StringVar(value=self.pro_email)
+        tk.Label(email_row, text=tr("Email покупки / домен:", "Purchase email / domain:")).pack(side="left")
+        self.pro_email_var = tk.StringVar(value=self.pro_email or self.pro_domain)
         tk.Entry(email_row, textvariable=self.pro_email_var, width=32).pack(side="left", padx=6, fill="x", expand=True)
         tk.Button(email_row, text=tr("Перевірити PRO", "Check PRO"), command=self.check_pro_status).pack(side="right")
 
@@ -729,16 +740,25 @@ class NetworkSharedApp:
         self.language = selected
 
     def check_pro_status(self):
-        email = (self.pro_email_var.get() or "").strip()
-        if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
-            messagebox.showwarning(tr("Network Shared PRO", "Network Shared PRO"), tr("Вкажіть email, який використовували під час оплати.", "Enter the email address used for the purchase."))
+        identity = (self.pro_email_var.get() or "").strip()
+        email = identity if "@" in identity and "." in identity.rsplit("@", 1)[-1] else ""
+        domain = "" if email else identity
+        if not email and (not domain or "." not in domain or " " in domain):
+            messagebox.showwarning(
+                tr("Network Shared PRO", "Network Shared PRO"),
+                tr("Вкажіть email покупки або домен, на який оформлено PRO.",
+                   "Enter the purchase email or the domain licensed for PRO.")
+            )
             return
         self.pro_email = email
-        from app_language import save_setting
+        self.pro_domain = domain
         save_setting("pro_email", email)
+        save_setting("pro_domain", domain)
         self.offer_price_var.set(tr("Перевіряємо ліцензію...", "Checking license..."))
         def worker():
-            status = fetch_project_license_status("https://uaserver.pp.ua", "network-shared", email)
+            status = fetch_project_license_status(
+                "https://uaserver.pp.ua", "network-shared", email, domain
+            )
             self.root.after(0, lambda st=status: self.show_pro_status(st))
         threading.Thread(target=worker, daemon=True).start()
 
