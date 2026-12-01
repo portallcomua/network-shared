@@ -924,6 +924,9 @@ class NetworkSharedApp:
             self.root.after(0, self.refresh_peers)
         except Exception:
             pass
+        manager = getattr(self, "sync_manager", None)
+        if manager:
+            manager.wake()
 
     def choose_folder(self):
         folder = filedialog.askdirectory(initialdir=self.shared_folder)
