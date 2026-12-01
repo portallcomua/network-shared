@@ -1149,6 +1149,8 @@ class NetworkSharedApp:
                     messagebox.showwarning("Network Shared PRO", message, parent=self.root)
                 if hasattr(self, "status_var"):
                     self.status_var.set(tr("Ліміт FREE: потрібен PRO для цього пристрою.", "FREE device limit reached; PRO is required."))
+                if self.is_running:
+                    self.stop_server()
             else:
                 self._device_limit_warning_shown = False
         else:
