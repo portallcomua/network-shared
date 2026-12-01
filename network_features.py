@@ -239,10 +239,42 @@ def fetch_project_offer(base_url, project="network-shared", locale="uk-UA", emai
             "exchange_rate": float(payload.get("exchange_rate") or 0),
             "price_updated": int(payload.get("price_updated") or 0),
             "checkout_url": checkout,
-            "configured": bool(checkout),
+            "privat_enabled": bool(payload.get("privat_enabled")),
+            "privat_url": str(payload.get("privat_url") or ""),
+            "privat_payee": str(payload.get("privat_payee") or ""),
+            "privat_details": str(payload.get("privat_details") or ""),
+            "privat_identity": str(payload.get("privat_identity") or "email"),
+            "privat_block_russian": bool(payload.get("privat_block_russian")),
+            "configured": bool(checkout or payload.get("privat_enabled")),
         }
     except Exception:
         return None
+
+
+def create_privat_payment_request(base_url, project="network-shared", email="", identity="", crimea="", timeout=12):
+    """Create a Privat Konvert payment request through UA Project Manager Pay Box."""
+    import requests
+    url = base_url.rstrip("/") + "/wp-json/upb/v1/privat/request"
+    payload = {"service": project, "email": email, "identity": identity}
+    if crimea:
+        payload["crimea"] = crimea
+    try:
+        response = requests.post(
+            url,
+            json=payload,
+            timeout=timeout,
+            headers={"Accept": "application/json", "User-Agent": "Network-Shared/2.5.1"},
+        )
+        try:
+            data = response.json()
+        except Exception:
+            data = {}
+        if not response.ok:
+            data["ok"] = False
+            data.setdefault("message", str(data.get("error") or data.get("detail") or response.text or "Не вдалося створити запит на оплату."))
+        return data
+    except Exception as exc:
+        return {"ok": False, "message": str(exc)}
 
 
 def open_ad(url):
