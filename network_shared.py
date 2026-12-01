@@ -283,6 +283,11 @@ class RemoteFolderWindow:
             if not password:
                 return
             self.auth = HTTPDigestAuth("network", password)
+            if sync_manager:
+                try:
+                    sync_manager.set_password(peer["id"], password)
+                except Exception:
+                    pass
         self.window = tk.Toplevel(parent)
         self.window.title(f'Network Shared — {peer["name"]}')
         self.window.geometry("650x460")
@@ -560,7 +565,7 @@ class NetworkSharedApp:
         self._build_ui()
         self.sync_manager = BackgroundSyncManager(
             self.discovery.get_peers,
-            lambda: self.share_password,
+            lambda peer_id: self.sync_manager.get_peer_password(peer_id) or self.share_password,
             on_status=self._background_sync_status,
         )
         self.root.after(5000, self.sync_manager.start)
