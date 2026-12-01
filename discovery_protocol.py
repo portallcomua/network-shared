@@ -1,6 +1,7 @@
 """Validated UDP discovery message parsing for Network Shared."""
 import ipaddress
 import time
+from uuid import UUID
 
 
 def normalize_discovery_peer(data, address, own_id, now=None):
@@ -46,8 +47,15 @@ def normalize_discovery_peer(data, address, own_id, now=None):
         version = ""
     version = version[:32]
 
+    group_id = data.get("group_id")
+    try:
+        group_id = str(UUID(str(group_id)))
+    except (ValueError, TypeError, AttributeError):
+        group_id = ""
+
     return {
         "id": peer_id,
+        "group_id": group_id,
         "name": name,
         "ip": source_ip,
         "port": port,
