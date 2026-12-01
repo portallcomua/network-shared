@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, is_autostart_enabled, fetch_project_ad, fetch_project_offer, fetch_project_license_status, create_privat_payment_request, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
+from network_features import TrayController, discover_lan_devices, enable_autostart, is_autostart_enabled, fetch_project_ad, fetch_project_offer, fetch_project_license_status, create_privat_payment_request, register_network_device, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
 from app_language import get_language, set_language, load_settings, save_setting, tr
 from device_identity import get_stable_device_id, get_stable_group_id
 from phone_portal import PhonePortal
@@ -566,6 +566,12 @@ class NetworkSharedApp:
         self.pro_email = str(load_settings().get("pro_email", ""))
         self.pro_domain = str(load_settings().get("pro_domain", ""))
         self.is_pro = False
+        self.device_limit_blocked = False
+        self.device_registration_checked = False
+        self.device_count = 1
+        self._registration_lock = threading.Lock()
+        self._pending_start_server = False
+        self._device_limit_warning_shown = False
         self.tray = TrayController(
             lambda: self.root.after(0, self.show_window),
             lambda: self.root.after(0, self.toggle_server),
@@ -592,6 +598,8 @@ class NetworkSharedApp:
             on_status=self._background_sync_status,
         )
         self.root.after(5000, self.sync_manager.start)
+        self.root.after(4000, self.register_device)
+        self.root.after(600000, self._device_heartbeat)
         if bool(load_settings().get("auto_share", False)):
             self.root.after(6500, self._start_auto_share_if_enabled)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
