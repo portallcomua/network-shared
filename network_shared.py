@@ -972,11 +972,16 @@ class NetworkSharedApp:
     def choose_folder(self):
         folder = filedialog.askdirectory(initialdir=self.shared_folder)
         if folder:
+            was_running = self.is_running
+            if was_running:
+                self.stop_server()
             self.shared_folder = os.path.abspath(folder)
             save_setting("shared_folder", self.shared_folder)
             self.folder_var.set(self.shared_folder)
             if self.phone_portal:
                 self.start_phone_portal()
+            if was_running:
+                self.start_server()
 
     def toggle_server(self):
         if self.is_running:
