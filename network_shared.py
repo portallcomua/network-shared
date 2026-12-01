@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, fetch_project_offer, fetch_project_license_status, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
+from network_features import TrayController, discover_lan_devices, enable_autostart, is_autostart_enabled, fetch_project_ad, fetch_project_offer, fetch_project_license_status, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
 from app_language import get_language, set_language, load_settings, save_setting, tr
 from device_identity import get_stable_device_id
 from phone_portal import PhonePortal
@@ -658,7 +658,7 @@ class NetworkSharedApp:
         self.phone_status_var = tk.StringVar(value=tr("Доступ із телефона: не налаштовано", "Phone access: not configured"))
         tk.Label(security_box, textvariable=self.phone_status_var, anchor="w", fg="#555").pack(fill="x", pady=(4, 0))
 
-        self.autostart_var = tk.BooleanVar(value=False)
+        self.autostart_var = tk.BooleanVar(value=is_autostart_enabled())
         tk.Checkbutton(self.root, text="Запускати Network Shared разом із Windows", variable=self.autostart_var, command=self.set_autostart).pack(anchor="w", padx=20)
 
         self.offer_frame = tk.LabelFrame(self.root, text="  4. " + tr("Тариф FREE / PRO", "FREE / PRO plan") + "  ", padx=10, pady=6)
