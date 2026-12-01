@@ -16,7 +16,7 @@ import requests
 from requests.auth import HTTPDigestAuth
 from network_features import TrayController, discover_lan_devices, enable_autostart, is_autostart_enabled, fetch_project_ad, fetch_project_offer, fetch_project_license_status, create_privat_payment_request, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
 from app_language import get_language, set_language, load_settings, save_setting, tr
-from device_identity import get_stable_device_id
+from device_identity import get_stable_device_id, get_stable_group_id
 from phone_portal import PhonePortal
 from update_checker import check_latest_release, launch_update
 from discovery_protocol import normalize_discovery_peer
@@ -138,6 +138,7 @@ class NetworkDiscovery:
 
     def __init__(self, on_change=None):
         self.device_id = get_stable_device_id(load_settings, save_setting)
+        self.group_id = get_stable_group_id(load_settings, save_setting)
         self.hostname = socket.gethostname()
         self.on_change = on_change
         self.peers = {}
@@ -165,6 +166,10 @@ class NetworkDiscovery:
             self.http_port = int(http_port)
         self._broadcast()
 
+    def set_group_id(self, group_id):
+        self.group_id = str(group_id)
+        self._broadcast()
+
     def stop(self):
         self.stop_event.set()
         self.sharing = False
@@ -174,6 +179,7 @@ class NetworkDiscovery:
             "app": "network-shared",
             "version": APP_VERSION,
             "id": self.device_id,
+            "group_id": self.group_id,
             "name": self.hostname,
             "ip": get_local_ip(),
             "port": self.http_port,
