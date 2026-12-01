@@ -150,6 +150,24 @@ def disable_autostart():
     return True
 
 
+def is_autostart_enabled():
+    if os.name != "nt" or winreg is None:
+        return False
+    try:
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_READ,
+        )
+        command, _kind = winreg.QueryValueEx(key, "NetworkShared")
+        winreg.CloseKey(key)
+        executable = os.path.abspath(os.sys.executable).lower()
+        return executable in str(command).lower() and "--background" in str(command).lower()
+    except (FileNotFoundError, OSError):
+        return False
+
+
 class _BannerParser(HTMLParser):
     def __init__(self):
         super().__init__()
