@@ -2,7 +2,10 @@
 import json
 import locale
 import os
+import threading
 from pathlib import Path
+
+_SETTINGS_LOCK = threading.RLock()
 
 
 def _settings_path():
@@ -21,12 +24,13 @@ def load_settings():
 
 
 def save_setting(key, value):
-    data = load_settings()
-    data[str(key)] = value
-    path = _settings_path()
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temp, path)
+    with _SETTINGS_LOCK:
+        data = load_settings()
+        data[str(key)] = value
+        path = _settings_path()
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temp, path)
 
 
 def detect_language():

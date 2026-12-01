@@ -14,15 +14,18 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, fetch_project_offer, fetch_project_license_status, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
-from app_language import get_language, set_language, load_settings, tr
+from network_features import TrayController, discover_lan_devices, enable_autostart, is_autostart_enabled, fetch_project_ad, fetch_project_offer, fetch_project_license_status, create_privat_payment_request, register_network_device, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
+from app_language import get_language, set_language, load_settings, save_setting, tr
+from device_identity import get_stable_device_id, get_stable_group_id
 from phone_portal import PhonePortal
 from update_checker import check_latest_release, launch_update
+from discovery_protocol import normalize_discovery_peer
+from background_sync import BackgroundSyncManager
 from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
 
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 HTTP_PORT_DEFAULT = 8080
 HTTP_PORT_MAX = 8099
 DISCOVERY_PORT = 37020
@@ -134,7 +137,8 @@ class NetworkDiscovery:
     """UDP broadcast discovery: every running app listens; servers announce themselves."""
 
     def __init__(self, on_change=None):
-        self.device_id = str(uuid.uuid4())
+        self.device_id = get_stable_device_id(load_settings, save_setting)
+        self.group_id = get_stable_group_id(load_settings, save_setting)
         self.hostname = socket.gethostname()
         self.on_change = on_change
         self.peers = {}
@@ -162,6 +166,10 @@ class NetworkDiscovery:
             self.http_port = int(http_port)
         self._broadcast()
 
+    def set_group_id(self, group_id):
+        self.group_id = str(group_id)
+        self._broadcast()
+
     def stop(self):
         self.stop_event.set()
         self.sharing = False
@@ -171,6 +179,7 @@ class NetworkDiscovery:
             "app": "network-shared",
             "version": APP_VERSION,
             "id": self.device_id,
+            "group_id": self.group_id,
             "name": self.hostname,
             "ip": get_local_ip(),
             "port": self.http_port,
@@ -181,8 +190,8 @@ class NetworkDiscovery:
         }
 
     def _broadcast(self):
-        if not self.sharing:
-            return
+        # Announce the running app even when folder sharing is disabled.
+        # This lets both computers discover each other before either opens a share.
         data = json.dumps(self._payload(), ensure_ascii=False).encode("utf-8")
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -205,8 +214,7 @@ class NetworkDiscovery:
 
     def _beacon(self):
         while not self.stop_event.is_set():
-            if self.sharing:
-                self._broadcast()
+            self._broadcast()
             self._remove_stale()
             self.stop_event.wait(DISCOVERY_INTERVAL)
 
@@ -225,24 +233,22 @@ class NetworkDiscovery:
                     break
                 try:
                     data = json.loads(raw.decode("utf-8"))
-                    if data.get("app") != "network-shared":
-                        continue
-                    if data.get("id") == self.device_id or not data.get("sharing"):
-                        continue
-                    peer = {
-                        "id": str(data.get("id", "")),
-                        "name": str(data.get("name") or address[0]),
-                        "ip": address[0],
-                        "port": int(data.get("port", HTTP_PORT_DEFAULT)),
-                        "share": str(data.get("share") or "Спільна папка"),
-                        "auth_required": bool(data.get("auth_required", True)),
-                        "version": str(data.get("version") or ""),
-                        "last_seen": time.time(),
-                    }
-                    if not peer["id"]:
+                    peer = normalize_discovery_peer(
+                        data, address, self.device_id, now=time.time()
+                    )
+                    if not peer:
                         continue
                     with self.lock:
+                        previous = self.peers.get(peer["id"])
                         self.peers[peer["id"]] = peer
+                        changed = (
+                            previous is None
+                            or any(previous.get(key) != peer.get(key)
+                                   for key in ("name", "ip", "port", "share",
+                                               "sharing", "auth_required", "version"))
+                        )
+                    if changed and self.on_change:
+                        self.on_change()
                 except (ValueError, TypeError, UnicodeDecodeError):
                     continue
         except OSError as exc:
@@ -274,8 +280,9 @@ class NetworkDiscovery:
 class RemoteFolderWindow:
     """A small WebDAV file manager for the selected computer."""
 
-    def __init__(self, parent, peer):
+    def __init__(self, parent, peer, sync_manager=None):
         self.peer = peer
+        self.sync_manager = sync_manager
         self.current_path = ""
         self.auth = None
         if peer.get("auth_required", True):
@@ -283,6 +290,11 @@ class RemoteFolderWindow:
             if not password:
                 return
             self.auth = HTTPDigestAuth("network", password)
+            if sync_manager:
+                try:
+                    sync_manager.set_password(peer["id"], password)
+                except Exception:
+                    pass
         self.window = tk.Toplevel(parent)
         self.window.title(f'Network Shared — {peer["name"]}')
         self.window.geometry("650x460")
@@ -314,9 +326,8 @@ class RemoteFolderWindow:
         tk.Button(buttons, text=tr("Завантажити файл на ПК", "Upload file to PC"), command=self.upload).pack(side="left", padx=5)
         tk.Button(buttons, text=tr("Зберегти на комп'ютер", "Save to this PC"), command=self.download).pack(side="left", padx=5)
         tk.Button(buttons, text=tr("Синхронізувати папку", "Sync folder"), command=self.sync_folder).pack(side="right")
-        tk.Button(buttons, text=tr("Автосинхронізація", "Auto sync"), command=self.start_auto_sync).pack(side="right", padx=6)
-        self.auto_sync_stop = threading.Event()
-        self.auto_sync_thread = None
+        tk.Button(buttons, text=tr("Додати папку в автосинхронізацію", "Add folder to auto sync"), command=self.start_auto_sync).pack(side="right", padx=6)
+        tk.Button(buttons, text=tr("Зупинити автосинхронізацію", "Stop auto sync"), command=self.stop_auto_sync).pack(side="right", padx=6)
         self.window.protocol("WM_DELETE_WINDOW", self.close_window)
         self.status_var = tk.StringVar(value=tr("Підключення...", "Connecting..."))
         tk.Label(self.window, textvariable=self.status_var, anchor="w", fg="#555").pack(
@@ -420,31 +431,64 @@ class RemoteFolderWindow:
             messagebox.showerror("Network Shared", f"Не вдалося передати файл:\n{exc}", parent=self.window)
 
     def close_window(self):
-        self.auto_sync_stop.set()
         self.window.destroy()
 
     def start_auto_sync(self):
-        if self.auto_sync_thread and self.auto_sync_thread.is_alive():
-            self.auto_sync_stop.set()
-            self.status_var.set("Автосинхронізацію зупинено.")
+        if not self.sync_manager:
+            self.status_var.set("Фонову синхронізацію не вдалося запустити.")
             return
-        local_folder = filedialog.askdirectory(parent=self.window, title="Оберіть локальну папку для постійної синхронізації")
+        local_folder = filedialog.askdirectory(
+            parent=self.window,
+            title=tr("Оберіть локальну папку для постійної синхронізації",
+                     "Choose a local folder for continuous synchronization")
+        )
         if not local_folder:
             return
-        if not messagebox.askyesno("Network Shared", "Увімкнути двосторонню синхронізацію кожні 60 секунд? Видалення не поширюються; конфліктні копії зберігаються.", parent=self.window):
+        if self.sync_manager.has_profile(self.peer["id"], local_folder):
+            self.status_var.set("Ця папка вже додана до автосинхронізації.")
             return
-        self.auto_sync_stop.clear()
-        def worker():
-            while not self.auto_sync_stop.is_set():
-                try:
-                    count = sync_webdav_folder(self.peer, self.auth, local_folder, "two-way")
-                    self.window.after(0, lambda c=count: self.status_var.set(f"Автосинхронізація: оновлено {c} об’єктів."))
-                except Exception as exc:
-                    self.window.after(0, lambda e=exc: self.status_var.set(f"Автосинхронізація: {e}"))
-                self.auto_sync_stop.wait(60)
-        self.auto_sync_thread = threading.Thread(target=worker, daemon=True)
-        self.auto_sync_thread.start()
-        self.status_var.set("Автосинхронізацію увімкнено. Інтервал: 60 секунд.")
+        remote_folder = simpledialog.askstring(
+            tr("Папка на віддаленому ПК", "Folder on remote PC"),
+            tr("Як назвати папку на іншому комп’ютері?",
+               "What should this folder be called on the other computer?"),
+            parent=self.window,
+            initialvalue=os.path.basename(os.path.normpath(local_folder)),
+        )
+        if not remote_folder:
+            return
+        if not messagebox.askyesno(
+            "Network Shared",
+            tr(
+                f"Додати двосторонню синхронізацію в окрему папку «{remote_folder}» на іншому ПК? "
+                "Вона працюватиме у фоні, навіть якщо це вікно закрити. "
+                "Видалення файлів не поширюються; конфліктні копії зберігаються.",
+                f"Add two-way sync to a separate folder named “{remote_folder}” on the other PC? "
+                "It keeps running in the background after this window closes. "
+                "Deletions are not propagated; conflicting copies are preserved."
+            ),
+            parent=self.window
+        ):
+            return
+        try:
+            self.sync_manager.add_profile(self.peer["id"], local_folder, remote_folder)
+            self.status_var.set(
+                tr("Папку додано. Фонова синхронізація працює, поки запущена програма.",
+                   "Folder added. Background sync runs while the app is running.")
+            )
+        except Exception as exc:
+            messagebox.showerror("Network Shared", str(exc), parent=self.window)
+
+    def stop_auto_sync(self):
+        if not self.sync_manager:
+            return
+        removed = self.sync_manager.remove_profiles(self.peer["id"])
+        self.status_var.set(
+            tr("Фонову синхронізацію для цього комп’ютера зупинено.",
+               "Background sync for this computer has been stopped.")
+            if removed else
+            tr("Для цього комп’ютера немає активних профілів синхронізації.",
+               "There are no sync profiles for this computer.")
+        )
 
     def sync_folder(self):
         local_folder = filedialog.askdirectory(parent=self.window, title=tr("Оберіть локальну папку для синхронізації", "Choose a local folder to sync"))
@@ -520,14 +564,27 @@ class NetworkSharedApp:
         self.project_offer = None
         self.language = get_language()
         self.pro_email = str(load_settings().get("pro_email", ""))
+        self.pro_domain = str(load_settings().get("pro_domain", ""))
         self.is_pro = False
+        self.device_limit_blocked = False
+        self.device_registration_checked = False
+        self.device_count = 1
+        self._registration_lock = threading.Lock()
+        self._pending_start_server = False
+        self._device_limit_warning_shown = False
         self.tray = TrayController(
             lambda: self.root.after(0, self.show_window),
             lambda: self.root.after(0, self.toggle_server),
             lambda: self.root.after(0, self.exit_app),
             lambda: self.root.after(0, self.open_pro_checkout),
         )
-        self.shared_folder = os.path.join(application_dir(), "SharedDisk")
+        default_shared_folder = os.path.join(application_dir(), "SharedDisk")
+        saved_shared_folder = str(load_settings().get("shared_folder") or "").strip()
+        self.shared_folder = (
+            os.path.abspath(saved_shared_folder)
+            if saved_shared_folder and os.path.isdir(saved_shared_folder)
+            else default_shared_folder
+        )
         os.makedirs(self.shared_folder, exist_ok=True)
         ensure_firewall_rules()
         self.discovery = NetworkDiscovery()
@@ -535,6 +592,16 @@ class NetworkSharedApp:
         self.discovery.start()
 
         self._build_ui()
+        self.sync_manager = BackgroundSyncManager(
+            self.discovery.get_peers,
+            lambda peer_id: self.sync_manager.get_peer_password(peer_id) or self.share_password,
+            on_status=self._background_sync_status,
+        )
+        self.root.after(5000, self.sync_manager.start)
+        self.root.after(4000, self.register_device)
+        self.root.after(600000, self._device_heartbeat)
+        if bool(load_settings().get("auto_share", False)):
+            self.root.after(6500, self._start_auto_share_if_enabled)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(1000, self.refresh_peers)
         self.root.after(2200, self.load_ad_banner)
@@ -614,8 +681,20 @@ class NetworkSharedApp:
         self.phone_status_var = tk.StringVar(value=tr("Доступ із телефона: не налаштовано", "Phone access: not configured"))
         tk.Label(security_box, textvariable=self.phone_status_var, anchor="w", fg="#555").pack(fill="x", pady=(4, 0))
 
-        self.autostart_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(self.root, text="Запускати Network Shared разом із Windows", variable=self.autostart_var, command=self.set_autostart).pack(anchor="w", padx=20)
+        self.autostart_var = tk.BooleanVar(value=is_autostart_enabled())
+        tk.Checkbutton(
+            self.root,
+            text=tr("Запускати Network Shared разом із Windows", "Start Network Shared with Windows"),
+            variable=self.autostart_var,
+            command=self.set_autostart,
+        ).pack(anchor="w", padx=20)
+        self.auto_share_var = tk.BooleanVar(value=bool(load_settings().get("auto_share", False)))
+        tk.Checkbutton(
+            self.root,
+            text=tr("Автоматично відкривати спільну папку під час запуску", "Automatically start sharing this folder"),
+            variable=self.auto_share_var,
+            command=self.set_auto_share,
+        ).pack(anchor="w", padx=20)
 
         self.offer_frame = tk.LabelFrame(self.root, text="  4. " + tr("Тариф FREE / PRO", "FREE / PRO plan") + "  ", padx=10, pady=6)
         self.offer_frame.pack(fill="x", padx=16, pady=(3, 6))
@@ -632,10 +711,20 @@ class NetworkSharedApp:
             state="disabled", bg="#1557a6", fg="white", font=("Segoe UI", 9, "bold")
         )
         self.offer_button.pack(anchor="e", pady=(2, 0))
+        self.privat_button = tk.Button(
+            self.offer_frame,
+            text=tr("ОПЛАТИТИ ЧЕРЕЗ ПРИВАТ КОНВЕРТ", "PAY WITH PRIVAT KONVERT"),
+            command=self.open_privat_payment,
+            state="disabled",
+            bg="#2f7d32",
+            fg="white",
+            font=("Segoe UI", 9, "bold"),
+        )
+        self.privat_button.pack(anchor="e", pady=(3, 0))
         email_row = tk.Frame(self.offer_frame)
         email_row.pack(fill="x", pady=(5, 0))
-        tk.Label(email_row, text=tr("Email покупки:", "Purchase email:")).pack(side="left")
-        self.pro_email_var = tk.StringVar(value=self.pro_email)
+        tk.Label(email_row, text=tr("Email покупки / домен:", "Purchase email / domain:")).pack(side="left")
+        self.pro_email_var = tk.StringVar(value=self.pro_email or self.pro_domain)
         tk.Entry(email_row, textvariable=self.pro_email_var, width=32).pack(side="left", padx=6, fill="x", expand=True)
         tk.Button(email_row, text=tr("Перевірити PRO", "Check PRO"), command=self.check_pro_status).pack(side="right")
 
@@ -665,16 +754,25 @@ class NetworkSharedApp:
         self.language = selected
 
     def check_pro_status(self):
-        email = (self.pro_email_var.get() or "").strip()
-        if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
-            messagebox.showwarning(tr("Network Shared PRO", "Network Shared PRO"), tr("Вкажіть email, який використовували під час оплати.", "Enter the email address used for the purchase."))
+        identity = (self.pro_email_var.get() or "").strip()
+        email = identity if "@" in identity and "." in identity.rsplit("@", 1)[-1] else ""
+        domain = "" if email else identity
+        if not email and (not domain or "." not in domain or " " in domain):
+            messagebox.showwarning(
+                tr("Network Shared PRO", "Network Shared PRO"),
+                tr("Вкажіть email покупки або домен, на який оформлено PRO.",
+                   "Enter the purchase email or the domain licensed for PRO.")
+            )
             return
         self.pro_email = email
-        from app_language import save_setting
+        self.pro_domain = domain
         save_setting("pro_email", email)
+        save_setting("pro_domain", domain)
         self.offer_price_var.set(tr("Перевіряємо ліцензію...", "Checking license..."))
         def worker():
-            status = fetch_project_license_status("https://uaserver.pp.ua", "network-shared", email)
+            status = fetch_project_license_status(
+                "https://uaserver.pp.ua", "network-shared", email, domain
+            )
             self.root.after(0, lambda st=status: self.show_pro_status(st))
         threading.Thread(target=worker, daemon=True).start()
 
@@ -689,6 +787,15 @@ class NetworkSharedApp:
             state = (status or {}).get("state", "unavailable")
             self.offer_info_var.set(tr("FREE: до 2 комп’ютерів. Для безлімітного доступу активуйте PRO.", "FREE: up to 2 computers. Activate PRO for unlimited access."))
             self.offer_price_var.set(tr("PRO не активовано: ", "PRO not active: ") + state)
+        if self.is_pro:
+            self.device_limit_blocked = False
+        self.root.after(500, self.register_device)
+
+    def _background_sync_status(self, message):
+        try:
+            self.root.after(0, lambda value=message: self.status_var.set(value))
+        except Exception:
+            pass
 
     def show_window(self):
         self.root.deiconify()
@@ -698,12 +805,29 @@ class NetworkSharedApp:
     def exit_app(self):
         if self.is_running:
             self.stop_server()
+        if getattr(self, "sync_manager", None):
+            self.sync_manager.stop()
         self.discovery.stop()
         if self.phone_portal:
             self.phone_portal.stop()
             self.phone_portal = None
         self.tray.stop()
         self.root.destroy()
+
+    def _start_auto_share_if_enabled(self):
+        if getattr(self, "auto_share_var", None) and self.auto_share_var.get() and not self.is_running:
+            self.start_server()
+
+    def set_auto_share(self):
+        save_setting("auto_share", bool(self.auto_share_var.get()))
+        self.status_var.set(
+            tr(
+                "Автоматичне відкриття спільної папки під час запуску "
+                + ("увімкнено." if self.auto_share_var.get() else "вимкнено."),
+                "Automatic folder sharing at app startup "
+                + ("enabled." if self.auto_share_var.get() else "disabled."),
+            )
+        )
 
     def set_autostart(self):
         try:
@@ -825,16 +949,21 @@ class NetworkSharedApp:
     def show_project_offer(self, offer):
         self.project_offer = offer
         if not offer:
-            self.offer_price_var.set("Ціна PRO та посилання на оплату ще не отримані. Перевірте налаштування Pay Box у UA Project Manager.")
+            self.offer_price_var.set("Ціна PRO та способи оплати ще не отримані. Перевірте Pay Box у UA Project Manager.")
             self.offer_button.config(state="disabled")
+            self.privat_button.config(state="disabled")
             return
         price = offer.get("price") or "Ціна уточнюється"
         self.offer_price_var.set("Network Shared PRO: " + price)
-        if offer.get("checkout_url"):
-            self.offer_button.config(state="normal")
-        else:
-            self.offer_price_var.set("Network Shared PRO: " + price + " • Посилання на оплату ще не налаштоване.")
-            self.offer_button.config(state="disabled")
+        has_freemius = bool(offer.get("checkout_url"))
+        has_privat = bool(offer.get("privat_enabled") and offer.get("privat_url"))
+        self.offer_button.config(state="normal" if has_freemius else "disabled")
+        self.privat_button.config(state="normal" if has_privat else "disabled")
+        if not has_freemius and not has_privat:
+            self.offer_price_var.set(
+                "Network Shared PRO: " + price
+                + " • Спосіб оплати ще не налаштований у Pay Box."
+            )
 
     def open_pro_checkout(self):
         url = (self.project_offer or {}).get("checkout_url", "")
@@ -843,8 +972,94 @@ class NetworkSharedApp:
         else:
             messagebox.showinfo(
                 "Network Shared PRO",
-                "Посилання на оплату ще не налаштоване. Додайте Freemius Product ID, Plan ID та Checkout URL у UA Project Manager → Pay Box."
+                "Freemius Checkout не налаштований у UA Project Manager → Pay Box."
             )
+
+    def open_privat_payment(self):
+        offer = self.project_offer or {}
+        if not offer.get("privat_enabled"):
+            messagebox.showinfo("Network Shared PRO", "Оплата через Приват Конверт не налаштована.")
+            return
+        identity_mode = str(offer.get("privat_identity") or "email").lower()
+        entered = (self.pro_email_var.get() or "").strip()
+        email = self.pro_email if "@" in self.pro_email else ""
+        if identity_mode == "domain":
+            identity = self.pro_domain or (entered if "@" not in entered else "")
+            if not identity:
+                identity = simpledialog.askstring(
+                    tr("Network Shared PRO", "Network Shared PRO"),
+                    tr("Вкажіть домен для активації PRO:", "Enter the domain for PRO activation:"),
+                    parent=self.root,
+                ) or ""
+            if not identity or "." not in identity or " " in identity:
+                messagebox.showwarning("Network Shared PRO", "Вкажіть коректний домен.")
+                return
+            email = self.pro_email
+        else:
+            email = entered if "@" in entered else self.pro_email
+            if not email or "." not in email.rsplit("@", 1)[-1]:
+                email = simpledialog.askstring(
+                    tr("Network Shared PRO", "Network Shared PRO"),
+                    tr("Вкажіть email для активації PRO:", "Enter the email for PRO activation:"),
+                    parent=self.root,
+                ) or ""
+            if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
+                messagebox.showwarning("Network Shared PRO", "Вкажіть коректний email.")
+                return
+            identity = email
+        crimea = ""
+        if offer.get("privat_block_russian"):
+            confirmed = messagebox.askyesno(
+                tr("Перевірка доступу", "Access check"),
+                tr("Підтверджуєте, що ви з України?", "Please confirm that you are in Ukraine."),
+                parent=self.root,
+            )
+            if not confirmed:
+                messagebox.showwarning("Network Shared PRO", "Оплату не продовжено.")
+                return
+            crimea = "ukrainian"
+        self.offer_price_var.set(tr("Створюємо заявку на оплату...", "Creating payment request..."))
+        def worker():
+            result = create_privat_payment_request(
+                "https://uaserver.pp.ua",
+                "network-shared",
+                email=email,
+                identity=identity,
+                crimea=crimea,
+            )
+            self.root.after(0, lambda data=result: self.show_privat_payment_request(data, email, identity))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_privat_payment_request(self, result, email, identity):
+        if not result or not result.get("ok"):
+            message = (result or {}).get("message") or "Не вдалося створити заявку на оплату."
+            self.offer_price_var.set(tr("Помилка створення заявки.", "Payment request failed."))
+            messagebox.showwarning("Network Shared PRO", message, parent=self.root)
+            return
+        if email and "@" in email:
+            self.pro_email = email
+            save_setting("pro_email", email)
+        if identity and "@" not in identity:
+            self.pro_domain = identity
+            save_setting("pro_domain", identity)
+            self.pro_email_var.set(identity)
+        comment = str(result.get("comment") or "")
+        if comment:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(comment)
+            except Exception:
+                pass
+        lines = [
+            str(result.get("notice") or "Заявку створено. Після підтвердження платежу перевірте PRO."),
+            "",
+            tr("Одержувач:", "Payee:") + " " + str(result.get("payee") or ""),
+            tr("Реквізити:", "Payment details:") + " " + str(result.get("details") or ""),
+            tr("Коментар (скопійовано):", "Payment comment (copied):") + " " + comment,
+            tr("Термін:", "Term:") + " " + str(result.get("term_label") or ""),
+        ]
+        messagebox.showinfo("Privat Konvert", "\n".join(lines), parent=self.root)
+        open_ad(str(result.get("payment_url") or ""))
 
     def load_ad_banner(self):
         def worker():
@@ -877,19 +1092,108 @@ class NetworkSharedApp:
                 pass
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
 
+    def register_device(self):
+        if not hasattr(self, "discovery"):
+            return
+        if not self._registration_lock.acquire(False):
+            return
+        device_id = self.discovery.device_id
+        group_id = self.discovery.group_id
+        email = self.pro_email
+        domain = self.pro_domain
+
+        def worker():
+            try:
+                result = register_network_device(
+                    "https://uaserver.pp.ua",
+                    "network-shared",
+                    device_id,
+                    group_id,
+                    device_name=socket.gethostname(),
+                    app_version=APP_VERSION,
+                    email=email,
+                    domain=domain,
+                )
+            except Exception as exc:
+                result = {"success": False, "unavailable": True, "message": str(exc)}
+            finally:
+                self._registration_lock.release()
+            try:
+                self.root.after(
+                    0,
+                    lambda data=result, sent_group=group_id:
+                        self._apply_device_registration(data, sent_group)
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_device_registration(self, result, sent_group):
+        if sent_group != self.discovery.group_id:
+            self.register_device()
+            return
+        self.device_registration_checked = True
+        if result and result.get("success"):
+            self.is_pro = bool(result.get("premium"))
+            allowed = bool(result.get("allowed", True))
+            self.device_count = int(result.get("device_count") or 1)
+            self.device_limit_blocked = not allowed and not self.is_pro
+            if self.device_limit_blocked:
+                message = result.get("message") or tr(
+                    "У FREE доступні лише два комп’ютери. Активуйте PRO для третього.",
+                    "FREE supports two computers. Activate PRO to add a third."
+                )
+                if not self._device_limit_warning_shown:
+                    self._device_limit_warning_shown = True
+                    messagebox.showwarning("Network Shared PRO", message, parent=self.root)
+                if hasattr(self, "status_var"):
+                    self.status_var.set(tr("Ліміт FREE: потрібен PRO для цього пристрою.", "FREE device limit reached; PRO is required."))
+                if self.is_running:
+                    self.stop_server()
+            else:
+                self._device_limit_warning_shown = False
+        else:
+            # If the website or the registration endpoint is unavailable,
+            # retain the local-network limit as a safe offline fallback.
+            self.device_limit_blocked = False
+
+        if self._pending_start_server:
+            self._pending_start_server = False
+            if not self.device_limit_blocked:
+                self.start_server()
+            elif hasattr(self, "status_var"):
+                self.status_var.set(tr("Спільний доступ не запущено через ліміт FREE.", "Sharing was not started because the FREE limit was reached."))
+
+    def _device_heartbeat(self):
+        self.register_device()
+        try:
+            self.root.after(600000, self._device_heartbeat)
+        except Exception:
+            pass
+
     def _discovery_changed(self):
         try:
             self.root.after(0, self.refresh_peers)
         except Exception:
             pass
+        manager = getattr(self, "sync_manager", None)
+        if manager:
+            manager.wake()
 
     def choose_folder(self):
         folder = filedialog.askdirectory(initialdir=self.shared_folder)
         if folder:
+            was_running = self.is_running
+            if was_running:
+                self.stop_server()
             self.shared_folder = os.path.abspath(folder)
+            save_setting("shared_folder", self.shared_folder)
             self.folder_var.set(self.shared_folder)
             if self.phone_portal:
                 self.start_phone_portal()
+            if was_running:
+                self.start_server()
 
     def toggle_server(self):
         if self.is_running:
@@ -898,6 +1202,19 @@ class NetworkSharedApp:
             self.start_server()
 
     def start_server(self):
+        if not self.device_registration_checked:
+            self._pending_start_server = True
+            self.register_device()
+            self.status_var.set(tr("Перевіряємо реєстрацію пристрою...", "Checking device registration..."))
+            return
+        if self.device_limit_blocked and not self.is_pro:
+            messagebox.showwarning(
+                "Network Shared PRO",
+                tr("Ліміт FREE — два пристрої. Активуйте PRO для додаткових комп’ютерів.",
+                   "FREE is limited to two devices. Activate PRO for additional computers."),
+                parent=self.root,
+            )
+            return
         if not os.path.isdir(self.shared_folder):
             try:
                 os.makedirs(self.shared_folder, exist_ok=True)
@@ -1026,7 +1343,14 @@ class NetworkSharedApp:
             self.peer_ids.append(peer["id"])
             self.peer_list.insert(
                 tk.END,
-                f'●  {peer["name"]}     {peer["ip"]}     Папка: {peer["share"]}'
+                (
+                    f'●  {peer["name"]}     {peer["ip"]}     '
+                    + (
+                        f'Папка доступна: {peer["share"]}'
+                        if peer.get("sharing")
+                        else 'Програма онлайн • спільну папку не відкрито'
+                    )
+                )
             )
         if selected_id in self.peer_ids:
             index = self.peer_ids.index(selected_id)
@@ -1043,6 +1367,18 @@ class NetworkSharedApp:
         self.root.after(1000, self.refresh_peers)
 
     def connect_selected(self, _event=None):
+        if not self.device_registration_checked:
+            self.register_device()
+            self.status_var.set(tr("Перевіряємо реєстрацію пристрою...", "Checking device registration..."))
+            return
+        if self.device_limit_blocked and not self.is_pro:
+            messagebox.showwarning(
+                "Network Shared PRO",
+                tr("Ліміт FREE — два пристрої. Активуйте PRO для додаткових комп’ютерів.",
+                   "FREE is limited to two devices. Activate PRO for additional computers."),
+                parent=self.root,
+            )
+            return
         selection = self.peer_list.curselection()
         if not selection:
             messagebox.showinfo("Network Shared", "Спочатку оберіть комп'ютер зі списку.")
@@ -1051,19 +1387,29 @@ class NetworkSharedApp:
         if index >= len(self.peer_ids):
             return
         peers_now = self.discovery.get_peers()
-        if not self.is_pro and len(peers_now) >= 2:
-            messagebox.showinfo(
-                "Network Shared PRO",
-                "У версії FREE можна підключити до одного іншого комп’ютера (2 комп’ютери разом). Для підключення до третього введіть email покупки та активуйте PRO."
-            )
-            return
         peer_id = self.peer_ids[index]
         peer = next((item for item in peers_now if item["id"] == peer_id), None)
         if not peer:
             self.refresh_peers()
             messagebox.showwarning("Network Shared", "Комп'ютер більше не доступний у мережі.")
             return
-        RemoteFolderWindow(self.root, peer)
+        if not peer.get("sharing"):
+            messagebox.showinfo(
+                "Network Shared",
+                f'Програма Network Shared запущена на комп’ютері {peer["name"]}, '
+                "але спільну папку ще не відкрито. Попросіть користувача натиснути "
+                "«Відкрити доступ до папки»."
+            )
+            return
+        online_peers = peers_now
+        if not self.is_pro and len(online_peers) >= 2:
+            messagebox.showinfo(
+                "Network Shared PRO",
+                "У версії FREE можна працювати у мережі з двома комп’ютерами разом. "
+                "Для підключення третього комп’ютера активуйте PRO."
+            )
+            return
+        RemoteFolderWindow(self.root, peer, self.sync_manager)
 
     def on_close(self):
         self.root.withdraw()

@@ -150,6 +150,24 @@ def disable_autostart():
     return True
 
 
+def is_autostart_enabled():
+    if os.name != "nt" or winreg is None:
+        return False
+    try:
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_READ,
+        )
+        command, _kind = winreg.QueryValueEx(key, "NetworkShared")
+        winreg.CloseKey(key)
+        executable = os.path.abspath(os.sys.executable).lower()
+        return executable in str(command).lower() and "--background" in str(command).lower()
+    except (FileNotFoundError, OSError):
+        return False
+
+
 class _BannerParser(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -221,10 +239,75 @@ def fetch_project_offer(base_url, project="network-shared", locale="uk-UA", emai
             "exchange_rate": float(payload.get("exchange_rate") or 0),
             "price_updated": int(payload.get("price_updated") or 0),
             "checkout_url": checkout,
-            "configured": bool(checkout),
+            "privat_enabled": bool(payload.get("privat_enabled")),
+            "privat_url": str(payload.get("privat_url") or ""),
+            "privat_payee": str(payload.get("privat_payee") or ""),
+            "privat_details": str(payload.get("privat_details") or ""),
+            "privat_identity": str(payload.get("privat_identity") or "email"),
+            "privat_block_russian": bool(payload.get("privat_block_russian")),
+            "configured": bool(checkout or payload.get("privat_enabled")),
         }
     except Exception:
         return None
+
+
+def create_privat_payment_request(base_url, project="network-shared", email="", identity="", crimea="", timeout=12):
+    """Create a Privat Konvert payment request through UA Project Manager Pay Box."""
+    import requests
+    url = base_url.rstrip("/") + "/wp-json/upb/v1/privat/request"
+    payload = {"service": project, "email": email, "identity": identity}
+    if crimea:
+        payload["crimea"] = crimea
+    try:
+        response = requests.post(
+            url,
+            json=payload,
+            timeout=timeout,
+            headers={"Accept": "application/json", "User-Agent": "Network-Shared/2.6.0"},
+        )
+        try:
+            data = response.json()
+        except Exception:
+            data = {}
+        if not response.ok:
+            data["ok"] = False
+            data.setdefault("message", str(data.get("error") or data.get("detail") or response.text or "Не вдалося створити запит на оплату."))
+        return data
+    except Exception as exc:
+        return {"ok": False, "message": str(exc)}
+
+
+def register_network_device(base_url, project, device_id, group_id, device_name="", app_version="", email="", domain="", timeout=8):
+    """Register this installation with the server-side Pay Box device limit."""
+    import requests
+    url = base_url.rstrip("/") + "/wp-json/upb/v1/device/register"
+    payload = {
+        "service": project,
+        "device_id": device_id,
+        "group_id": group_id,
+        "device_name": device_name,
+        "app_version": app_version,
+        "email": email,
+        "domain": domain,
+    }
+    try:
+        response = requests.post(
+            url,
+            json=payload,
+            timeout=timeout,
+            headers={"Accept": "application/json", "User-Agent": "Network-Shared/2.6.0"},
+        )
+        try:
+            data = response.json()
+        except Exception:
+            data = {}
+        if not response.ok:
+            data["success"] = False
+            data["unavailable"] = True
+            data.setdefault("message", response.text or "Device registration is unavailable.")
+        return data
+    except Exception as exc:
+        return {"success": False, "unavailable": True, "message": str(exc)}
 
 
 def open_ad(url):
@@ -285,6 +368,8 @@ def _remote_tree(base_url, auth):
     import requests
     from datetime import timezone
     from email.utils import parsedate_to_datetime
+    from urllib.parse import unquote, urlparse
+    base_path = _safe_relative(unquote(urlparse(base_url).path))
     tree, queue, visited = {}, [""], set()
     while queue:
         folder = queue.pop(0)
@@ -299,11 +384,16 @@ def _remote_tree(base_url, auth):
         )
         response.raise_for_status()
         from xml.etree import ElementTree as ET
-        from urllib.parse import unquote, urlparse
         root = ET.fromstring(response.content)
         for item in root.findall(".//{DAV:}response"):
             href = item.findtext("{DAV:}href", "")
-            rel = _safe_relative(unquote(urlparse(href).path))
+            full_rel = _safe_relative(unquote(urlparse(href).path))
+            if base_path:
+                if full_rel == base_path or not full_rel.startswith(base_path + "/"):
+                    continue
+                rel = full_rel[len(base_path) + 1:]
+            else:
+                rel = full_rel
             if not rel or rel == folder:
                 continue
             prefix = folder + "/" if folder else ""
@@ -313,6 +403,15 @@ def _remote_tree(base_url, auth):
             if "/" in name:
                 continue
             is_dir = item.find(".//{DAV:}resourcetype/{DAV:}collection") is not None
+            ignored_dirs = {
+                "$recycle.bin", "system volume information", "windows",
+                "program files", "program files (x86)", ".networkshared-versions",
+            }
+            parts = rel.split("/")
+            if any(part.lower() in ignored_dirs or part.startswith(".") for part in parts[:-1]):
+                continue
+            if is_dir and (parts[-1].lower() in ignored_dirs or parts[-1].startswith(".")):
+                continue
             try:
                 size = int(item.findtext(".//{DAV:}getcontentlength", "0") or 0)
             except ValueError:
@@ -341,6 +440,17 @@ def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
     if not root.is_dir():
         raise ValueError("Оберіть наявну локальну папку.")
     base = "http://{}:{}/".format(peer["ip"], int(peer["port"]))
+    remote_subfolder = str(peer.get("remote_subfolder") or "").strip()
+    if remote_subfolder:
+        if remote_subfolder in (".", "..") or "/" in remote_subfolder or "\\" in remote_subfolder:
+            raise ValueError("Неприпустима назва віддаленої папки синхронізації.")
+        encoded_folder = quote(remote_subfolder, safe="")
+        response = requests.request(
+            "MKCOL", base + encoded_folder + "/", auth=auth, timeout=20
+        )
+        if response.status_code not in (201, 405, 301, 200):
+            response.raise_for_status()
+        base = base + encoded_folder + "/"
     remote = _remote_tree(base, auth)
     ignored = {"$recycle.bin", "system volume information", "windows", "program files", "program files (x86)", ".networkshared-versions"}
     local = {}
@@ -375,6 +485,15 @@ def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
             remote[sub] = {"is_dir": True, "size": 0, "mtime": time.time()}
 
     versions = root / ".NetworkShared-Versions"
+
+    def backup_path(source_path, label):
+        relative = source_path.relative_to(root)
+        destination = versions / relative.parent / (
+            relative.name + "." + label + "-" + str(time.time_ns())
+        )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        return destination
+
     actions = 0
     all_paths = sorted(set(local) | set(remote), key=lambda p: (p.count("/"), p.lower()))
     for rel in all_paths:
@@ -429,15 +548,13 @@ def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
             local_newer = False
         elif same_time_different_size:
             local_newer, remote_newer = True, False
-            versions.mkdir(exist_ok=True)
-            backup = versions / (local_path.name + ".conflict-local-" + str(int(time.time())))
+            backup = backup_path(local_path, "conflict-local")
             shutil.copy2(local_path, backup)
 
         if local_newer:
-            if remote_newer is False and ritem and mode == "two-way":
+            if remote_newer is False and ritem and mode in ("two-way", "send"):
                 # Preserve the remote revision before replacing it.
-                versions.mkdir(exist_ok=True)
-                backup = versions / (local_path.name + ".remote-" + str(int(time.time())))
+                backup = backup_path(local_path, "remote")
                 response = requests.get(url_for(rel), auth=auth, stream=True, timeout=180)
                 response.raise_for_status()
                 with open(backup, "wb") as output:
@@ -449,8 +566,7 @@ def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
             response.raise_for_status()
             actions += 1
         elif remote_newer:
-            versions.mkdir(exist_ok=True)
-            backup = versions / (local_path.name + ".local-" + str(int(time.time())))
+            backup = backup_path(local_path, "local")
             shutil.copy2(local_path, backup)
             response = requests.get(url_for(rel), auth=auth, stream=True, timeout=180)
             response.raise_for_status()
@@ -533,15 +649,18 @@ def load_share_password():
 
 
 
-def fetch_project_license_status(base_url, project="network-shared", email="", timeout=8):
-    """Check the public UA Pay Box Freemius entitlement for a purchaser email."""
+def fetch_project_license_status(base_url, project="network-shared", email="", domain="", timeout=8):
+    """Check the public UA Pay Box entitlement by purchaser email or licensed domain."""
     from urllib.parse import urlencode
     import requests
-    if not email or "@" not in email:
-        return {"premium": False, "state": "email_required"}
-    url = base_url.rstrip("/") + "/wp-json/upb/v1/status?" + urlencode({
-        "service": project, "email": email
-    })
+    params = {"service": project}
+    if email and "@" in email:
+        params["email"] = email
+    if domain:
+        params["domain"] = domain
+    if "email" not in params and "domain" not in params:
+        return {"premium": False, "state": "identity_required"}
+    url = base_url.rstrip("/") + "/wp-json/upb/v1/status?" + urlencode(params)
     try:
         response = requests.get(url, timeout=timeout, headers={
             "Accept": "application/json", "User-Agent": "Network-Shared/2.5"
