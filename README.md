@@ -1,4 +1,4 @@
-# Network Shared 2.5.1 (development)
+# Network Shared 2.6.0 (development)
 
 Windows application for simple file sharing between PCs on the same private Wi-Fi/Ethernet network, with a separate protected browser for phones.
 
