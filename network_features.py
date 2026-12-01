@@ -263,7 +263,7 @@ def create_privat_payment_request(base_url, project="network-shared", email="", 
             url,
             json=payload,
             timeout=timeout,
-            headers={"Accept": "application/json", "User-Agent": "Network-Shared/2.5.1"},
+            headers={"Accept": "application/json", "User-Agent": "Network-Shared/2.6.0"},
         )
         try:
             data = response.json()
@@ -295,7 +295,7 @@ def register_network_device(base_url, project, device_id, group_id, device_name=
             url,
             json=payload,
             timeout=timeout,
-            headers={"Accept": "application/json", "User-Agent": "Network-Shared/2.5.1"},
+            headers={"Accept": "application/json", "User-Agent": "Network-Shared/2.6.0"},
         )
         try:
             data = response.json()
