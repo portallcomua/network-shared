@@ -277,6 +277,39 @@ def create_privat_payment_request(base_url, project="network-shared", email="", 
         return {"ok": False, "message": str(exc)}
 
 
+def register_network_device(base_url, project, device_id, group_id, device_name="", app_version="", email="", domain="", timeout=8):
+    """Register this installation with the server-side Pay Box device limit."""
+    import requests
+    url = base_url.rstrip("/") + "/wp-json/upb/v1/device/register"
+    payload = {
+        "service": project,
+        "device_id": device_id,
+        "group_id": group_id,
+        "device_name": device_name,
+        "app_version": app_version,
+        "email": email,
+        "domain": domain,
+    }
+    try:
+        response = requests.post(
+            url,
+            json=payload,
+            timeout=timeout,
+            headers={"Accept": "application/json", "User-Agent": "Network-Shared/2.5.1"},
+        )
+        try:
+            data = response.json()
+        except Exception:
+            data = {}
+        if not response.ok:
+            data["success"] = False
+            data["unavailable"] = True
+            data.setdefault("message", response.text or "Device registration is unavailable.")
+        return data
+    except Exception as exc:
+        return {"success": False, "unavailable": True, "message": str(exc)}
+
+
 def open_ad(url):
     if url and url.startswith(("http://", "https://")):
         webbrowser.open(url, new=2)
