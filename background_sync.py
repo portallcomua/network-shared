@@ -1,7 +1,11 @@
 """Persistent background folder synchronization profiles."""
 import os
+import hashlib
 import threading
 from pathlib import Path
+
+import ctypes
+from ctypes import wintypes
 
 from requests.auth import HTTPDigestAuth
 
@@ -15,7 +19,8 @@ class BackgroundSyncManager:
     def __init__(self, get_peers, get_password, on_status=None,
                  sync_function=None, interval=60):
         self.get_peers = get_peers
-        self.get_password = get_password
+        self.password_provider = get_password
+        self._credentials = {}
         self.on_status = on_status or (lambda _message: None)
         self.sync_function = sync_function or sync_webdav_folder
         self.interval = max(15, int(interval))
@@ -65,6 +70,93 @@ class BackgroundSyncManager:
             and os.path.normcase(item["local_folder"]) == target
             for item in self.profiles()
         )
+
+    def _credential_file(self, peer_id):
+        base = Path(os.environ.get("APPDATA") or Path.home())
+        folder = base / "NetworkShared" / "credentials"
+        folder.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(str(peer_id).encode("utf-8")).hexdigest()
+        return folder / (key + ".dpapi")
+
+    @staticmethod
+    def _dpapi(data, decrypt=False):
+        if os.name != "nt":
+            return None
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [
+                ("cbData", wintypes.DWORD),
+                ("pbData", ctypes.POINTER(ctypes.c_byte)),
+            ]
+        source_buffer = ctypes.create_string_buffer(data)
+        source = DATA_BLOB(
+            len(data),
+            ctypes.cast(source_buffer, ctypes.POINTER(ctypes.c_byte)),
+        )
+        target = DATA_BLOB()
+        crypt = ctypes.WinDLL("Crypt32.dll", use_last_error=True)
+        kernel = ctypes.WinDLL("Kernel32.dll", use_last_error=True)
+        if decrypt:
+            crypt.CryptUnprotectData.argtypes = [
+                ctypes.POINTER(DATA_BLOB),
+                ctypes.POINTER(wintypes.LPWSTR),
+                ctypes.POINTER(DATA_BLOB),
+                wintypes.LPVOID, wintypes.LPVOID, wintypes.DWORD,
+                ctypes.POINTER(DATA_BLOB),
+            ]
+            crypt.CryptUnprotectData.restype = wintypes.BOOL
+            ok = crypt.CryptUnprotectData(
+                ctypes.byref(source), None, None, None, None, 0,
+                ctypes.byref(target),
+            )
+        else:
+            crypt.CryptProtectData.argtypes = [
+                ctypes.POINTER(DATA_BLOB), wintypes.LPCWSTR,
+                ctypes.POINTER(DATA_BLOB), wintypes.LPVOID,
+                wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(DATA_BLOB),
+            ]
+            crypt.CryptProtectData.restype = wintypes.BOOL
+            ok = crypt.CryptProtectData(
+                ctypes.byref(source), "Network Shared peer password",
+                None, None, None, 0, ctypes.byref(target),
+            )
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+        kernel.LocalFree.argtypes = [wintypes.HLOCAL]
+        kernel.LocalFree.restype = wintypes.HLOCAL
+        try:
+            return ctypes.string_at(target.pbData, target.cbData)
+        finally:
+            kernel.LocalFree(target.pbData)
+
+    def set_password(self, peer_id, password):
+        peer_id = str(peer_id)
+        password = str(password or "")
+        if not password:
+            return False
+        self._credentials[peer_id] = password
+        if os.name == "nt":
+            encrypted = self._dpapi(password.encode("utf-8"))
+            path = self._credential_file(peer_id)
+            temp = path.with_suffix(".tmp")
+            temp.write_bytes(encrypted)
+            os.replace(temp, path)
+        return True
+
+    def get_peer_password(self, peer_id):
+        peer_id = str(peer_id)
+        if peer_id in self._credentials:
+            return self._credentials[peer_id]
+        if os.name != "nt":
+            return None
+        path = self._credential_file(peer_id)
+        if not path.is_file():
+            return None
+        try:
+            password = self._dpapi(path.read_bytes(), decrypt=True).decode("utf-8")
+            self._credentials[peer_id] = password
+            return password
+        except Exception:
+            return None
 
     def add_profile(self, peer_id, local_folder):
         folder = Path(local_folder).expanduser().resolve()
@@ -142,7 +234,7 @@ class BackgroundSyncManager:
                 continue
             auth = None
             if peer.get("auth_required"):
-                password = self.get_password()
+                password = self.password_provider(peer["id"])
                 if not password:
                     self.on_status("Автосинхронізація: потрібен пароль спільної папки.")
                     continue
