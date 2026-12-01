@@ -1,11 +1,11 @@
-# Network Shared 2.5.0
+# Network Shared 2.5.1 (development)
 
 Windows application for simple file sharing between PCs on the same private Wi-Fi/Ethernet network, with a separate protected browser for phones.
 
 ## What is included
 
 - Select a folder on each PC and start sharing with one click.
-- Automatic UDP discovery of other running Network Shared PCs. Only actual Network Shared peers appear in the connection list; routers and unrelated LAN devices are not presented as shareable computers.
+- Automatic UDP discovery of other running Network Shared PCs, including devices that have not opened a shared folder yet. The list clearly distinguishes online devices from devices currently sharing a folder; only active shares can be opened.
 - PC-to-PC password is optional. It can be enabled in Access settings; when disabled, WebDAV sharing uses anonymous access on the trusted private LAN.
 - Phone access is a separate, password-protected, read-only web browser. It is restricted to the selected shared folder and does not expose the rest of the PC. The phone password is stored using Windows DPAPI.
 - Remote file manager supports browsing, downloading and uploading files between PCs.
@@ -22,7 +22,7 @@ Windows application for simple file sharing between PCs on the same private Wi-F
 1. Run the same EXE on both Windows PCs.
 2. Select the folder to share on each PC.
 3. Leave the PC password checkbox off for a trusted home LAN, or enable it and set a password.
-4. Click Open sharing on each PC. The other running Network Shared PC should appear in the peer list.
+4. Other running Network Shared PCs appear automatically, even before sharing is enabled. To exchange files, open sharing on the computer whose folder should be accessible.
 5. Select the peer and connect.
 6. To access files from a phone, choose Set up phone access, set a password, then open the displayed local IP and port on the phone while it is connected to the same Wi-Fi. Enter the phone password when prompted.
 7. For periodic sync, open a peer, select Auto sync, choose a local folder and confirm. The interval is 60 seconds.
@@ -43,4 +43,4 @@ Important: the public email-status check confirms the account entitlement but do
 
 ## Build
 
-GitHub Actions validates Python syntax and builds `Network-Shared.exe` on pushes to `main` and `feature/**`. Successful runs publish the `Network-Shared-Windows` artifact. Pushes to `main` also publish a GitHub Release with the EXE asset, which is used by the in-app updater.
+GitHub Actions validates Python syntax, runs the discovery protocol unit tests, and builds `Network-Shared.exe` on pushes to `main` and `feature/**`. Successful runs publish the `Network-Shared-Windows` artifact. Pushes to `main` also publish a GitHub Release with the EXE asset, which is used by the in-app updater.
