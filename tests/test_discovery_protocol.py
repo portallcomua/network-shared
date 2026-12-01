@@ -8,6 +8,7 @@ class DiscoveryProtocolTests(unittest.TestCase):
         data = {
             "app": "network-shared",
             "id": "device-123",
+            "group_id": "11111111-1111-4111-8111-111111111111",
             "name": "Office PC",
             "ip": "203.0.113.55",
             "port": 8080,
@@ -27,6 +28,7 @@ class DiscoveryProtocolTests(unittest.TestCase):
         self.assertTrue(peer["sharing"])
         self.assertEqual(peer["share"], "Shared")
         self.assertEqual(peer["last_seen"], 123.5)
+        self.assertEqual(peer["group_id"], "11111111-1111-4111-8111-111111111111")
 
     def test_discovers_running_app_before_share_is_opened(self):
         peer = normalize_discovery_peer(
@@ -35,6 +37,12 @@ class DiscoveryProtocolTests(unittest.TestCase):
         self.assertIsNotNone(peer)
         self.assertFalse(peer["sharing"])
         self.assertEqual(peer["share"], "")
+
+    def test_invalid_group_id_is_not_trusted(self):
+        peer = normalize_discovery_peer(
+            self.message(group_id="../other"), ("192.168.1.20", 37020), "local-device"
+        )
+        self.assertEqual(peer["group_id"], "")
 
     def test_ignores_other_apps(self):
         self.assertIsNone(normalize_discovery_peer(
