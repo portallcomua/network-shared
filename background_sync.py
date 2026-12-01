@@ -56,6 +56,11 @@ class BackgroundSyncManager:
             })
         return cleaned
 
+    @staticmethod
+    def _folder_key(folder):
+        value = os.path.expanduser(str(folder))
+        return os.path.normcase(os.path.normpath(os.path.realpath(os.path.abspath(value))))
+
     def profiles(self, peer_id=None):
         with self._lock:
             items = [dict(item) for item in self._profiles]
@@ -64,10 +69,10 @@ class BackgroundSyncManager:
         return items
 
     def has_profile(self, peer_id, local_folder):
-        target = os.path.normcase(os.path.abspath(os.path.expanduser(local_folder)))
+        target = self._folder_key(local_folder)
         return any(
             item["peer_id"] == str(peer_id)
-            and os.path.normcase(item["local_folder"]) == target
+            and self._folder_key(item["local_folder"]) == target
             for item in self.profiles()
         )
 
@@ -171,9 +176,9 @@ class BackgroundSyncManager:
             "mode": "two-way",
         }
         with self._lock:
-            key = (peer_id, os.path.normcase(str(folder)))
+            key = (peer_id, self._folder_key(folder))
             if not any(
-                (item["peer_id"], os.path.normcase(item["local_folder"])) == key
+                (item["peer_id"], self._folder_key(item["local_folder"])) == key
                 for item in self._profiles
             ):
                 self._profiles.append(profile)
@@ -185,13 +190,13 @@ class BackgroundSyncManager:
         peer_id = str(peer_id)
         target = None
         if local_folder is not None:
-            target = os.path.normcase(os.path.abspath(os.path.expanduser(local_folder)))
+            target = self._folder_key(local_folder)
         with self._lock:
             kept = [
                 item for item in self._profiles
                 if not (
                     item["peer_id"] == peer_id
-                    and (target is None or os.path.normcase(item["local_folder"]) == target)
+                    and (target is None or self._folder_key(item["local_folder"]) == target)
                 )
             ]
             removed = len(self._profiles) - len(kept)
