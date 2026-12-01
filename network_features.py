@@ -350,6 +350,17 @@ def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
     if not root.is_dir():
         raise ValueError("Оберіть наявну локальну папку.")
     base = "http://{}:{}/".format(peer["ip"], int(peer["port"]))
+    remote_subfolder = str(peer.get("remote_subfolder") or "").strip()
+    if remote_subfolder:
+        if remote_subfolder in (".", "..") or "/" in remote_subfolder or "\\" in remote_subfolder:
+            raise ValueError("Неприпустима назва віддаленої папки синхронізації.")
+        encoded_folder = quote(remote_subfolder, safe="")
+        response = requests.request(
+            "MKCOL", base + encoded_folder + "/", auth=auth, timeout=20
+        )
+        if response.status_code not in (201, 405, 301, 200):
+            response.raise_for_status()
+        base = base + encoded_folder + "/"
     remote = _remote_tree(base, auth)
     ignored = {"$recycle.bin", "system volume information", "windows", "program files", "program files (x86)", ".networkshared-versions"}
     local = {}
