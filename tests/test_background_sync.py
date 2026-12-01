@@ -46,6 +46,13 @@ class BackgroundSyncManagerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 manager.add_profile("pc-2", missing)
 
+    def test_rejects_invalid_windows_remote_folder_names(self):
+        with tempfile.TemporaryDirectory() as folder, patch("background_sync.save_setting"):
+            manager = self.make_manager()
+            for name in ("../escape", "CON", "bad:name", "trailing."):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    manager.add_profile("pc-2", folder, name)
+
     def test_rejects_duplicate_remote_folder_names_for_same_peer(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second, patch("background_sync.save_setting"):
             manager = self.make_manager()
