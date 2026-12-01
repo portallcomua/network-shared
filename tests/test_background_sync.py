@@ -45,6 +45,17 @@ class BackgroundSyncManagerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 manager.add_profile("pc-2", missing)
 
+    @unittest.skipUnless(os.name == "nt", "Windows DPAPI is required")
+    def test_peer_password_is_encrypted_and_round_trips(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"APPDATA": folder}), patch("background_sync.save_setting"):
+            manager = self.make_manager()
+            manager.set_password("peer-private-id", "correct horse battery")
+            credential_file = manager._credential_file("peer-private-id")
+            self.assertTrue(credential_file.is_file())
+            self.assertNotIn(b"correct horse battery", credential_file.read_bytes())
+            manager._credentials.clear()
+            self.assertEqual(manager.get_peer_password("peer-private-id"), "correct horse battery")
+
     def test_two_way_sync_waits_until_peer_share_is_available(self):
         statuses = []
         calls = []
