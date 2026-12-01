@@ -20,12 +20,12 @@ Windows application for simple file sharing between PCs on the same private Wi-F
 ## First start
 
 1. Run the same EXE on both Windows PCs.
-2. Select the folder to share on each PC.
+2. Select the folder to share on each PC and click Start sharing.
 3. Leave the PC password checkbox off for a trusted home LAN, or enable it and set a password.
-4. Other running Network Shared PCs appear automatically, even before sharing is enabled. To exchange files, open sharing on the computer whose folder should be accessible.
-5. Select the peer and connect.
-6. To access files from a phone, choose Set up phone access, set a password, then open the displayed local IP and port on the phone while it is connected to the same Wi-Fi. Enter the phone password when prompted.
-7. For background sync, open a peer, add one or more local folders to auto sync, and choose a separate destination folder name for each on the remote PC. This prevents different local folders from overwriting one another. Profiles are saved and continue after the remote window closes; they resume on the next app launch. To run them without manually opening the app, enable Windows autostart.
+4. Other running Network Shared PCs appear automatically, even before sharing is enabled. Select the peer and connect to its active shared folder.
+5. To access files from a phone or Smart TV, choose Set up phone access, set a password, then open the displayed local IP and port on the device connected to the same Wi-Fi.
+6. For background sync, open a peer, add one or more local folders to auto sync, and choose a separate destination folder name for each on the remote PC. Use matching destination names on both PCs when setting up the reverse direction. Different profiles use separate folders to prevent overwrites.
+7. To make the setup work after Windows restarts without manual steps, enable both “Start Network Shared with Windows” and “Automatically start sharing this folder”. Saved sync profiles resume when the peer is available.
 
 ## Network requirements
 
