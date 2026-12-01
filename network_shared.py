@@ -441,21 +441,30 @@ class RemoteFolderWindow:
         if self.sync_manager.has_profile(self.peer["id"], local_folder):
             self.status_var.set("Ця папка вже додана до автосинхронізації.")
             return
+        remote_folder = simpledialog.askstring(
+            tr("Папка на віддаленому ПК", "Folder on remote PC"),
+            tr("Як назвати папку на іншому комп’ютері?",
+               "What should this folder be called on the other computer?"),
+            parent=self.window,
+            initialvalue=os.path.basename(os.path.normpath(local_folder)),
+        )
+        if not remote_folder:
+            return
         if not messagebox.askyesno(
             "Network Shared",
             tr(
-                "Додати папку до постійної двосторонньої синхронізації? "
+                f"Додати двосторонню синхронізацію в окрему папку «{remote_folder}» на іншому ПК? "
                 "Вона працюватиме у фоні, навіть якщо це вікно закрити. "
                 "Видалення файлів не поширюються; конфліктні копії зберігаються.",
-                "Add this folder to continuous two-way sync? It keeps running "
-                "in the background after this window closes. Deletions are not "
-                "propagated; conflicting copies are preserved."
+                f"Add two-way sync to a separate folder named “{remote_folder}” on the other PC? "
+                "It keeps running in the background after this window closes. "
+                "Deletions are not propagated; conflicting copies are preserved."
             ),
             parent=self.window
         ):
             return
         try:
-            self.sync_manager.add_profile(self.peer["id"], local_folder)
+            self.sync_manager.add_profile(self.peer["id"], local_folder, remote_folder)
             self.status_var.set(
                 tr("Папку додано. Фонова синхронізація працює, поки запущена програма.",
                    "Folder added. Background sync runs while the app is running.")
