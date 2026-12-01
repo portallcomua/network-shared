@@ -25,7 +25,7 @@ from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
 
-APP_VERSION = "2.5.1"
+APP_VERSION = "2.6.0"
 HTTP_PORT_DEFAULT = 8080
 HTTP_PORT_MAX = 8099
 DISCOVERY_PORT = 37020
