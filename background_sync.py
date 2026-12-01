@@ -61,6 +61,13 @@ class BackgroundSyncManager:
         value = os.path.expanduser(str(folder))
         return os.path.normcase(os.path.normpath(os.path.realpath(os.path.abspath(value))))
 
+    @classmethod
+    def _same_folder(cls, first, second):
+        try:
+            return os.path.samefile(str(first), str(second))
+        except (OSError, ValueError):
+            return cls._folder_key(first) == cls._folder_key(second)
+
     def profiles(self, peer_id=None):
         with self._lock:
             items = [dict(item) for item in self._profiles]
@@ -69,10 +76,9 @@ class BackgroundSyncManager:
         return items
 
     def has_profile(self, peer_id, local_folder):
-        target = self._folder_key(local_folder)
         return any(
             item["peer_id"] == str(peer_id)
-            and self._folder_key(item["local_folder"]) == target
+            and self._same_folder(item["local_folder"], local_folder)
             for item in self.profiles()
         )
 
@@ -178,7 +184,7 @@ class BackgroundSyncManager:
         with self._lock:
             key = (peer_id, self._folder_key(folder))
             if not any(
-                (item["peer_id"], self._folder_key(item["local_folder"])) == key
+                item["peer_id"] == peer_id and self._same_folder(item["local_folder"], folder)
                 for item in self._profiles
             ):
                 self._profiles.append(profile)
@@ -196,7 +202,7 @@ class BackgroundSyncManager:
                 item for item in self._profiles
                 if not (
                     item["peer_id"] == peer_id
-                    and (target is None or self._folder_key(item["local_folder"]) == target)
+                    and (target is None or self._same_folder(item["local_folder"], local_folder))
                 )
             ]
             removed = len(self._profiles) - len(kept)
