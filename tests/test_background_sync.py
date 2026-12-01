@@ -56,6 +56,20 @@ class BackgroundSyncManagerTests(unittest.TestCase):
             manager._credentials.clear()
             self.assertEqual(manager.get_peer_password("peer-private-id"), "correct horse battery")
 
+    def test_runs_sync_when_peer_and_share_are_available(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, patch("background_sync.save_setting"):
+            manager = BackgroundSyncManager(
+                get_peers=lambda: [{"id": "pc-2", "sharing": True, "auth_required": False}],
+                get_password=lambda _peer_id: None,
+                sync_function=lambda *args: calls.append(args) or 3,
+            )
+            manager.add_profile("pc-2", folder)
+            manager.run_once()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0]["id"], "pc-2")
+        self.assertEqual(calls[0][2], folder)
+
     def test_two_way_sync_waits_until_peer_share_is_available(self):
         statuses = []
         calls = []
