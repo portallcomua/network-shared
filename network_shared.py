@@ -15,7 +15,8 @@ from xml.etree import ElementTree as ET
 import requests
 from requests.auth import HTTPDigestAuth
 from network_features import TrayController, discover_lan_devices, enable_autostart, fetch_project_ad, fetch_project_offer, fetch_project_license_status, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
-from app_language import get_language, set_language, load_settings, tr
+from app_language import get_language, set_language, load_settings, save_setting, tr
+from device_identity import get_stable_device_id
 from phone_portal import PhonePortal
 from update_checker import check_latest_release, launch_update
 from discovery_protocol import normalize_discovery_peer
@@ -136,7 +137,7 @@ class NetworkDiscovery:
     """UDP broadcast discovery: every running app listens; servers announce themselves."""
 
     def __init__(self, on_change=None):
-        self.device_id = str(uuid.uuid4())
+        self.device_id = get_stable_device_id(load_settings, save_setting)
         self.hostname = socket.gethostname()
         self.on_change = on_change
         self.peers = {}
