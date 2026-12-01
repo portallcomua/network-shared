@@ -68,7 +68,7 @@ class BackgroundSyncManagerTests(unittest.TestCase):
             manager.run_once()
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0]["id"], "pc-2")
-        self.assertEqual(calls[0][2], folder)
+        self.assertTrue(os.path.samefile(calls[0][2], folder))
 
     def test_two_way_sync_waits_until_peer_share_is_available(self):
         statuses = []
@@ -76,7 +76,7 @@ class BackgroundSyncManagerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch("background_sync.save_setting"), patch("background_sync.load_settings", return_value={}):
             manager = BackgroundSyncManager(
                 get_peers=lambda: [{"id": "pc-2", "sharing": False}],
-                get_password=lambda: None,
+                get_password=lambda _peer_id: None,
                 on_status=statuses.append,
                 sync_function=lambda *args: calls.append(args) or 1,
             )
