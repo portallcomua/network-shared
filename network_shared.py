@@ -932,16 +932,21 @@ class NetworkSharedApp:
     def show_project_offer(self, offer):
         self.project_offer = offer
         if not offer:
-            self.offer_price_var.set("Ціна PRO та посилання на оплату ще не отримані. Перевірте налаштування Pay Box у UA Project Manager.")
+            self.offer_price_var.set("Ціна PRO та способи оплати ще не отримані. Перевірте Pay Box у UA Project Manager.")
             self.offer_button.config(state="disabled")
+            self.privat_button.config(state="disabled")
             return
         price = offer.get("price") or "Ціна уточнюється"
         self.offer_price_var.set("Network Shared PRO: " + price)
-        if offer.get("checkout_url"):
-            self.offer_button.config(state="normal")
-        else:
-            self.offer_price_var.set("Network Shared PRO: " + price + " • Посилання на оплату ще не налаштоване.")
-            self.offer_button.config(state="disabled")
+        has_freemius = bool(offer.get("checkout_url"))
+        has_privat = bool(offer.get("privat_enabled") and offer.get("privat_url"))
+        self.offer_button.config(state="normal" if has_freemius else "disabled")
+        self.privat_button.config(state="normal" if has_privat else "disabled")
+        if not has_freemius and not has_privat:
+            self.offer_price_var.set(
+                "Network Shared PRO: " + price
+                + " • Спосіб оплати ще не налаштований у Pay Box."
+            )
 
     def open_pro_checkout(self):
         url = (self.project_offer or {}).get("checkout_url", "")
@@ -950,8 +955,93 @@ class NetworkSharedApp:
         else:
             messagebox.showinfo(
                 "Network Shared PRO",
-                "Посилання на оплату ще не налаштоване. Додайте Freemius Product ID, Plan ID та Checkout URL у UA Project Manager → Pay Box."
+                "Freemius Checkout не налаштований у UA Project Manager → Pay Box."
             )
+
+    def open_privat_payment(self):
+        offer = self.project_offer or {}
+        if not offer.get("privat_enabled"):
+            messagebox.showinfo("Network Shared PRO", "Оплата через Приват Конверт не налаштована.")
+            return
+        identity_mode = str(offer.get("privat_identity") or "email").lower()
+        entered = (self.pro_email_var.get() or "").strip()
+        email = self.pro_email if "@" in self.pro_email else ""
+        if identity_mode == "domain":
+            identity = entered or self.pro_domain
+            if not identity:
+                identity = simpledialog.askstring(
+                    tr("Network Shared PRO", "Network Shared PRO"),
+                    tr("Вкажіть домен для активації PRO:", "Enter the domain for PRO activation:"),
+                    parent=self.root,
+                ) or ""
+            if not identity or "." not in identity or " " in identity:
+                messagebox.showwarning("Network Shared PRO", "Вкажіть коректний домен.")
+                return
+            email = self.pro_email
+        else:
+            email = entered if "@" in entered else self.pro_email
+            if not email or "." not in email.rsplit("@", 1)[-1]:
+                email = simpledialog.askstring(
+                    tr("Network Shared PRO", "Network Shared PRO"),
+                    tr("Вкажіть email для активації PRO:", "Enter the email for PRO activation:"),
+                    parent=self.root,
+                ) or ""
+            if "@" not in email or "." not in email.rsplit("@", 1)[-1]:
+                messagebox.showwarning("Network Shared PRO", "Вкажіть коректний email.")
+                return
+            identity = email
+        crimea = ""
+        if offer.get("privat_block_russian"):
+            confirmed = messagebox.askyesno(
+                tr("Перевірка доступу", "Access check"),
+                tr("Підтверджуєте, що ви з України?", "Please confirm that you are in Ukraine."),
+                parent=self.root,
+            )
+            if not confirmed:
+                messagebox.showwarning("Network Shared PRO", "Оплату не продовжено.")
+                return
+            crimea = "ukrainian"
+        self.offer_price_var.set(tr("Створюємо заявку на оплату...", "Creating payment request..."))
+        def worker():
+            result = create_privat_payment_request(
+                "https://uaserver.pp.ua",
+                "network-shared",
+                email=email,
+                identity=identity,
+                crimea=crimea,
+            )
+            self.root.after(0, lambda data=result: self.show_privat_payment_request(data, email, identity))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_privat_payment_request(self, result, email, identity):
+        if not result or not result.get("ok"):
+            message = (result or {}).get("message") or "Не вдалося створити заявку на оплату."
+            self.offer_price_var.set(tr("Помилка створення заявки.", "Payment request failed."))
+            messagebox.showwarning("Network Shared PRO", message, parent=self.root)
+            return
+        if email and "@" in email:
+            self.pro_email = email
+            save_setting("pro_email", email)
+        if identity and "@" not in identity:
+            self.pro_domain = identity
+            save_setting("pro_domain", identity)
+        comment = str(result.get("comment") or "")
+        if comment:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(comment)
+            except Exception:
+                pass
+        lines = [
+            str(result.get("notice") or "Заявку створено. Після підтвердження платежу перевірте PRO."),
+            "",
+            tr("Одержувач:", "Payee:") + " " + str(result.get("payee") or ""),
+            tr("Реквізити:", "Payment details:") + " " + str(result.get("details") or ""),
+            tr("Коментар (скопійовано):", "Payment comment (copied):") + " " + comment,
+            tr("Термін:", "Term:") + " " + str(result.get("term_label") or ""),
+        ]
+        messagebox.showinfo("Privat Konvert", "\n".join(lines), parent=self.root)
+        open_ad(str(result.get("payment_url") or ""))
 
     def load_ad_banner(self):
         def worker():
