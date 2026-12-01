@@ -5,7 +5,7 @@ Windows application for simple file sharing between PCs on the same private Wi-F
 ## What is included
 
 - Select a folder on each PC and start sharing with one click.
-- Automatic UDP discovery of other running Network Shared PCs, including devices that have not opened a shared folder yet. The list clearly distinguishes online devices from devices currently sharing a folder; only active shares can be opened.
+- Automatic UDP discovery of other running Network Shared PCs using a persistent device identity, including devices that have not opened a shared folder yet. The list clearly distinguishes online devices from devices currently sharing a folder; only active shares can be opened.
 - PC-to-PC password is optional. It can be enabled in Access settings; when disabled, WebDAV sharing uses anonymous access on the trusted private LAN.
 - Phone access is a separate, password-protected, read-only web browser. It is restricted to the selected shared folder and does not expose the rest of the PC. The phone password is stored using Windows DPAPI.
 - Remote file manager supports browsing, downloading and uploading files between PCs.
