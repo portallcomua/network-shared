@@ -616,15 +616,18 @@ def load_share_password():
 
 
 
-def fetch_project_license_status(base_url, project="network-shared", email="", timeout=8):
-    """Check the public UA Pay Box Freemius entitlement for a purchaser email."""
+def fetch_project_license_status(base_url, project="network-shared", email="", domain="", timeout=8):
+    """Check the public UA Pay Box entitlement by purchaser email or licensed domain."""
     from urllib.parse import urlencode
     import requests
-    if not email or "@" not in email:
-        return {"premium": False, "state": "email_required"}
-    url = base_url.rstrip("/") + "/wp-json/upb/v1/status?" + urlencode({
-        "service": project, "email": email
-    })
+    params = {"service": project}
+    if email and "@" in email:
+        params["email"] = email
+    if domain:
+        params["domain"] = domain
+    if "email" not in params and "domain" not in params:
+        return {"premium": False, "state": "identity_required"}
+    url = base_url.rstrip("/") + "/wp-json/upb/v1/status?" + urlencode(params)
     try:
         response = requests.get(url, timeout=timeout, headers={
             "Accept": "application/json", "User-Agent": "Network-Shared/2.5"
