@@ -313,6 +313,15 @@ def _remote_tree(base_url, auth):
             if "/" in name:
                 continue
             is_dir = item.find(".//{DAV:}resourcetype/{DAV:}collection") is not None
+            ignored_dirs = {
+                "$recycle.bin", "system volume information", "windows",
+                "program files", "program files (x86)", ".networkshared-versions",
+            }
+            parts = rel.split("/")
+            if any(part.lower() in ignored_dirs or part.startswith(".") for part in parts[:-1]):
+                continue
+            if is_dir and (parts[-1].lower() in ignored_dirs or parts[-1].startswith(".")):
+                continue
             try:
                 size = int(item.findtext(".//{DAV:}getcontentlength", "0") or 0)
             except ValueError:
@@ -375,6 +384,15 @@ def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
             remote[sub] = {"is_dir": True, "size": 0, "mtime": time.time()}
 
     versions = root / ".NetworkShared-Versions"
+
+    def backup_path(source_path, label):
+        relative = source_path.relative_to(root)
+        destination = versions / relative.parent / (
+            relative.name + "." + label + "-" + str(time.time_ns())
+        )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        return destination
+
     actions = 0
     all_paths = sorted(set(local) | set(remote), key=lambda p: (p.count("/"), p.lower()))
     for rel in all_paths:
@@ -429,15 +447,13 @@ def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
             local_newer = False
         elif same_time_different_size:
             local_newer, remote_newer = True, False
-            versions.mkdir(exist_ok=True)
-            backup = versions / (local_path.name + ".conflict-local-" + str(int(time.time())))
+            backup = backup_path(local_path, "conflict-local")
             shutil.copy2(local_path, backup)
 
         if local_newer:
-            if remote_newer is False and ritem and mode == "two-way":
+            if remote_newer is False and ritem and mode in ("two-way", "send"):
                 # Preserve the remote revision before replacing it.
-                versions.mkdir(exist_ok=True)
-                backup = versions / (local_path.name + ".remote-" + str(int(time.time())))
+                backup = backup_path(local_path, "remote")
                 response = requests.get(url_for(rel), auth=auth, stream=True, timeout=180)
                 response.raise_for_status()
                 with open(backup, "wb") as output:
@@ -449,8 +465,7 @@ def sync_webdav_folder(peer, auth, local_folder, mode="two-way", progress=None):
             response.raise_for_status()
             actions += 1
         elif remote_newer:
-            versions.mkdir(exist_ok=True)
-            backup = versions / (local_path.name + ".local-" + str(int(time.time())))
+            backup = backup_path(local_path, "local")
             shutil.copy2(local_path, backup)
             response = requests.get(url_for(rel), auth=auth, stream=True, timeout=180)
             response.raise_for_status()
