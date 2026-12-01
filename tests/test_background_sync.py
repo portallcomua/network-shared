@@ -66,9 +66,9 @@ class BackgroundSyncManagerTests(unittest.TestCase):
             )
             manager.add_profile("pc-2", folder)
             manager.run_once()
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][0]["id"], "pc-2")
-        self.assertEqual(os.path.normcase(os.path.abspath(calls[0][2])), os.path.normcase(os.path.abspath(folder)))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][0]["id"], "pc-2")
+            self.assertTrue(os.path.samefile(calls[0][2], folder))
 
     def test_two_way_sync_waits_until_peer_share_is_available(self):
         statuses = []
