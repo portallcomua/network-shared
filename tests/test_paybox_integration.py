@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from network_features import (
     create_privat_payment_request,
+    register_network_device,
     fetch_project_license_status,
     fetch_project_offer,
 )
@@ -56,6 +57,24 @@ class PayBoxIntegrationTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(post.call_args.args[0].endswith("/wp-json/upb/v1/privat/request"))
         self.assertEqual(post.call_args.kwargs["json"]["crimea"], "ukrainian")
+
+    def test_register_device_posts_stable_ids_to_pay_box(self):
+        payload = {"success": True, "allowed": True, "device_count": 2, "device_limit": 2}
+        with patch("requests.post", return_value=FakeResponse(payload)) as post:
+            result = register_network_device(
+                "https://uaserver.pp.ua",
+                "network-shared",
+                "11111111-1111-4111-8111-111111111111",
+                "22222222-2222-4222-8222-222222222222",
+                device_name="Office PC",
+                app_version="2.5.1",
+                email="buyer@example.com",
+            )
+        self.assertTrue(result["allowed"])
+        self.assertTrue(post.call_args.args[0].endswith("/wp-json/upb/v1/device/register"))
+        body = post.call_args.kwargs["json"]
+        self.assertEqual(body["device_id"], "11111111-1111-4111-8111-111111111111")
+        self.assertEqual(body["group_id"], "22222222-2222-4222-8222-222222222222")
 
     def test_pro_status_supports_domain_identity(self):
         with patch("requests.get", return_value=FakeResponse({"premium": True, "state": "unlimited"})) as get:
