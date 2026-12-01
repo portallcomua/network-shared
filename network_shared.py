@@ -565,7 +565,13 @@ class NetworkSharedApp:
             lambda: self.root.after(0, self.exit_app),
             lambda: self.root.after(0, self.open_pro_checkout),
         )
-        self.shared_folder = os.path.join(application_dir(), "SharedDisk")
+        default_shared_folder = os.path.join(application_dir(), "SharedDisk")
+        saved_shared_folder = str(load_settings().get("shared_folder") or "").strip()
+        self.shared_folder = (
+            os.path.abspath(saved_shared_folder)
+            if saved_shared_folder and os.path.isdir(saved_shared_folder)
+            else default_shared_folder
+        )
         os.makedirs(self.shared_folder, exist_ok=True)
         ensure_firewall_rules()
         self.discovery = NetworkDiscovery()
@@ -579,6 +585,8 @@ class NetworkSharedApp:
             on_status=self._background_sync_status,
         )
         self.root.after(5000, self.sync_manager.start)
+        if bool(load_settings().get("auto_share", False)):
+            self.root.after(6500, self.start_server)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(1000, self.refresh_peers)
         self.root.after(2200, self.load_ad_banner)
@@ -659,7 +667,19 @@ class NetworkSharedApp:
         tk.Label(security_box, textvariable=self.phone_status_var, anchor="w", fg="#555").pack(fill="x", pady=(4, 0))
 
         self.autostart_var = tk.BooleanVar(value=is_autostart_enabled())
-        tk.Checkbutton(self.root, text="Запускати Network Shared разом із Windows", variable=self.autostart_var, command=self.set_autostart).pack(anchor="w", padx=20)
+        tk.Checkbutton(
+            self.root,
+            text=tr("Запускати Network Shared разом із Windows", "Start Network Shared with Windows"),
+            variable=self.autostart_var,
+            command=self.set_autostart,
+        ).pack(anchor="w", padx=20)
+        self.auto_share_var = tk.BooleanVar(value=bool(load_settings().get("auto_share", False)))
+        tk.Checkbutton(
+            self.root,
+            text=tr("Автоматично відкривати спільну папку під час запуску", "Automatically start sharing this folder"),
+            variable=self.auto_share_var,
+            command=self.set_auto_share,
+        ).pack(anchor="w", padx=20)
 
         self.offer_frame = tk.LabelFrame(self.root, text="  4. " + tr("Тариф FREE / PRO", "FREE / PRO plan") + "  ", padx=10, pady=6)
         self.offer_frame.pack(fill="x", padx=16, pady=(3, 6))
@@ -756,6 +776,17 @@ class NetworkSharedApp:
             self.phone_portal = None
         self.tray.stop()
         self.root.destroy()
+
+    def set_auto_share(self):
+        save_setting("auto_share", bool(self.auto_share_var.get()))
+        self.status_var.set(
+            tr(
+                "Автоматичне відкриття спільної папки під час запуску "
+                + ("увімкнено." if self.auto_share_var.get() else "вимкнено."),
+                "Automatic folder sharing at app startup "
+                + ("enabled." if self.auto_share_var.get() else "disabled."),
+            )
+        )
 
     def set_autostart(self):
         try:
@@ -942,6 +973,7 @@ class NetworkSharedApp:
         folder = filedialog.askdirectory(initialdir=self.shared_folder)
         if folder:
             self.shared_folder = os.path.abspath(folder)
+            save_setting("shared_folder", self.shared_folder)
             self.folder_var.set(self.shared_folder)
             if self.phone_portal:
                 self.start_phone_portal()
