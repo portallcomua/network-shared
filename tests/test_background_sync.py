@@ -35,6 +35,7 @@ class BackgroundSyncManagerTests(unittest.TestCase):
             added = manager.add_profile("pc-2", folder)
             self.assertEqual(added["peer_id"], "pc-2")
             self.assertTrue(manager.has_profile("pc-2", folder))
+            self.assertEqual(manager.profiles("pc-2")[0]["remote_subfolder"], os.path.basename(folder))
             self.assertEqual(manager.remove_profiles("pc-2", folder), 1)
             self.assertFalse(manager.has_profile("pc-2", folder))
 
@@ -44,6 +45,13 @@ class BackgroundSyncManagerTests(unittest.TestCase):
             manager = self.make_manager()
             with self.assertRaises(ValueError):
                 manager.add_profile("pc-2", missing)
+
+    def test_rejects_duplicate_remote_folder_names_for_same_peer(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second, patch("background_sync.save_setting"):
+            manager = self.make_manager()
+            manager.add_profile("pc-2", first, "Documents")
+            with self.assertRaises(ValueError):
+                manager.add_profile("pc-2", second, "Documents")
 
     @unittest.skipUnless(os.name == "nt", "Windows DPAPI is required")
     def test_peer_password_is_encrypted_and_round_trips(self):
@@ -68,6 +76,7 @@ class BackgroundSyncManagerTests(unittest.TestCase):
             manager.run_once()
             self.assertEqual(len(calls), 1)
             self.assertEqual(calls[0][0]["id"], "pc-2")
+            self.assertEqual(calls[0][0]["remote_subfolder"], os.path.basename(folder))
             self.assertTrue(os.path.samefile(calls[0][2], folder))
 
     def test_two_way_sync_waits_until_peer_share_is_available(self):
