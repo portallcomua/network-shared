@@ -13,7 +13,8 @@ Windows application for simple file sharing between PCs on the same private Wi-F
 - Ukrainian/English selection, automatically detected from Windows UI language on first launch. The choice is saved and applies after restart.
 - Windows tray mode and optional autostart. The background sync engine keeps running while the app is minimized to the tray.
 - Hidden PowerShell helper processes and firewall rules restricted to Private/Domain networks. Windows may still show a one-time UAC prompt to create firewall rules.
-- UA Project Manager / Pay Box integration: live PRO price and hosted Freemius checkout URL; purchaser email can be checked against the public Pay Box license-status endpoint.
+- UA Project Manager 1.2.16 / Pay Box integration: live PRO price, hosted Freemius checkout, Privat Konvert payment requests, and PRO status checks by purchaser email or licensed domain. No Freemius secret or Privat Konvert credentials are stored in the EXE.
+- Server-side device registration through Pay Box: two FREE devices per local network group; additional devices require an active PRO entitlement. Device slots expire after 30 days without a heartbeat. The group is shared automatically by running peers on the same LAN.
 - Dynamic advertisement banner from UA Project Manager.
 - GitHub Releases updater. The updater downloads the EXE release asset and replaces/restarts the installed EXE where Windows permissions allow.
 
@@ -37,10 +38,10 @@ Windows application for simple file sharing between PCs on the same private Wi-F
 
 ## PRO configuration
 
-Create or update the `network-shared` service in UA Project Manager → Pay Box and configure the Freemius Product ID, Plan ID, and hosted checkout URL. The application does not contain Freemius SDK or secret keys. Enter the purchaser email in the app and press Check PRO to query the public Pay Box status endpoint.
+Install UA Project Manager 1.2.16 or newer. Create or update the `network-shared` license service in UA Project Manager → Pay Box. Configure Freemius Product ID, Plan ID, Secret Key, API token, and hosted checkout URL in the plugin; configure Privat Konvert there if that payment method is enabled. These secrets remain on the WordPress server.
 
-Important: the public email-status check confirms the account entitlement but does not yet provide tamper-resistant per-device registration. Do not treat the FREE two-computer limit as server-enforced until device registration is added to the UA Project Manager API.
+The app checks PRO by purchaser email or licensed domain and registers its stable device ID with `/wp-json/upb/v1/device/register`. The server enforces two active FREE devices per local network group. A third device is denied until an active PRO entitlement is found. Devices inactive for 30 days release their slot. If the Pay Box endpoint is unavailable, the app retains the local-network two-device fallback.
 
 ## Build
 
-GitHub Actions validates Python syntax, runs the discovery protocol unit tests, and builds `Network-Shared.exe` on pushes to `main` and `feature/**`. Successful runs publish the `Network-Shared-Windows` artifact. Pushes to `main` also publish a GitHub Release with the EXE asset, which is used by the in-app updater.
+GitHub Actions validates Python syntax, runs the discovery, sync, phone portal, and Pay Box integration tests, and builds `Network-Shared.exe` plus `Network-Shared-Windows.zip` on pushes to `main` and `feature/**`. Pushes to `main` publish both assets in a GitHub Release used by the in-app updater.
