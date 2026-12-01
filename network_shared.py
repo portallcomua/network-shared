@@ -1089,9 +1089,98 @@ class NetworkSharedApp:
                 pass
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
 
+    def _reconcile_group_id(self):
+        peers = self.discovery.get_peers()
+        group_ids = [
+            item.get("group_id") for item in peers
+            if item.get("group_id")
+        ]
+        candidates = [self.discovery.group_id] + group_ids
+        selected = min(candidates)
+        if selected != self.discovery.group_id:
+            self.discovery.set_group_id(selected)
+            save_setting("group_id", selected)
+            self.register_device()
+
+    def register_device(self):
+        if not hasattr(self, "discovery"):
+            return
+        if not self._registration_lock.acquire(False):
+            return
+        device_id = self.discovery.device_id
+        group_id = self.discovery.group_id
+        email = self.pro_email
+        domain = self.pro_domain
+
+        def worker():
+            result = register_network_device(
+                "https://uaserver.pp.ua",
+                "network-shared",
+                device_id,
+                group_id,
+                device_name=socket.gethostname(),
+                app_version=APP_VERSION,
+                email=email,
+                domain=domain,
+            )
+            self._registration_lock.release()
+            try:
+                self.root.after(
+                    0,
+                    lambda data=result, sent_group=group_id:
+                        self._apply_device_registration(data, sent_group)
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_device_registration(self, result, sent_group):
+        if sent_group != self.discovery.group_id:
+            self.register_device()
+            return
+        self.device_registration_checked = True
+        if result and result.get("success"):
+            if result.get("premium"):
+                self.is_pro = True
+            allowed = bool(result.get("allowed", True))
+            self.device_count = int(result.get("device_count") or 1)
+            self.device_limit_blocked = not allowed and not self.is_pro
+            if self.device_limit_blocked:
+                message = result.get("message") or tr(
+                    "У FREE доступні лише два комп’ютери. Активуйте PRO для третього.",
+                    "FREE supports two computers. Activate PRO to add a third."
+                )
+                if not self._device_limit_warning_shown:
+                    self._device_limit_warning_shown = True
+                    messagebox.showwarning("Network Shared PRO", message, parent=self.root)
+                if hasattr(self, "status_var"):
+                    self.status_var.set(tr("Ліміт FREE: потрібен PRO для цього пристрою.", "FREE device limit reached; PRO is required."))
+            else:
+                self._device_limit_warning_shown = False
+        else:
+            # If the website or the registration endpoint is unavailable,
+            # retain the local-network limit as a safe offline fallback.
+            self.device_limit_blocked = False
+
+        if self._pending_start_server:
+            self._pending_start_server = False
+            if not self.device_limit_blocked:
+                self.start_server()
+            elif hasattr(self, "status_var"):
+                self.status_var.set(tr("Спільний доступ не запущено через ліміт FREE.", "Sharing was not started because the FREE limit was reached."))
+
+    def _device_heartbeat(self):
+        self.register_device()
+        try:
+            self.root.after(600000, self._device_heartbeat)
+        except Exception:
+            pass
+
     def _discovery_changed(self):
         try:
             self.root.after(0, self.refresh_peers)
+            self.root.after(0, self._reconcile_group_id)
         except Exception:
             pass
         manager = getattr(self, "sync_manager", None)
