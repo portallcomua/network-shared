@@ -1,0 +1,65 @@
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from background_sync import BackgroundSyncManager
+
+
+class BackgroundSyncManagerTests(unittest.TestCase):
+    def make_manager(self):
+        self.saved = {}
+        return BackgroundSyncManager(
+            get_peers=lambda: [],
+            get_password=lambda: None,
+            sync_function=lambda *_args: 0,
+            interval=15,
+        )
+
+    def test_clean_profiles_discards_invalid_and_duplicate_entries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cleaned = BackgroundSyncManager._clean_profiles([
+                None,
+                {},
+                {"peer_id": "pc-1", "local_folder": folder},
+                {"peer_id": "pc-1", "local_folder": folder},
+                {"peer_id": "", "local_folder": folder},
+            ])
+        self.assertEqual(len(cleaned), 1)
+        self.assertEqual(cleaned[0]["peer_id"], "pc-1")
+        self.assertEqual(cleaned[0]["mode"], "two-way")
+
+    def test_add_and_remove_profile(self):
+        with tempfile.TemporaryDirectory() as folder, patch("background_sync.save_setting"):
+            manager = self.make_manager()
+            added = manager.add_profile("pc-2", folder)
+            self.assertEqual(added["peer_id"], "pc-2")
+            self.assertTrue(manager.has_profile("pc-2", folder))
+            self.assertEqual(manager.remove_profiles("pc-2", folder), 1)
+            self.assertFalse(manager.has_profile("pc-2", folder))
+
+    def test_does_not_add_missing_folder(self):
+        with tempfile.TemporaryDirectory() as folder, patch("background_sync.save_setting"):
+            missing = os.path.join(folder, "missing")
+            manager = self.make_manager()
+            with self.assertRaises(ValueError):
+                manager.add_profile("pc-2", missing)
+
+    def test_two_way_sync_waits_until_peer_share_is_available(self):
+        statuses = []
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, patch("background_sync.save_setting"):
+            manager = BackgroundSyncManager(
+                get_peers=lambda: [{"id": "pc-2", "sharing": False}],
+                get_password=lambda: None,
+                on_status=statuses.append,
+                sync_function=lambda *args: calls.append(args) or 1,
+            )
+            manager.add_profile("pc-2", folder)
+            manager.run_once()
+        self.assertEqual(calls, [])
+        self.assertTrue(any("очікуємо" in item for item in statuses))
+
+
+if __name__ == "__main__":
+    unittest.main()
