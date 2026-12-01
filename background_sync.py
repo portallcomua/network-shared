@@ -49,9 +49,19 @@ class BackgroundSyncManager:
             if key in seen:
                 continue
             seen.add(key)
+            remote_subfolder = str(item.get("remote_subfolder") or "").strip()
+            if (
+                not remote_subfolder
+                or remote_subfolder in (".", "..")
+                or "/" in remote_subfolder
+                or "\\" in remote_subfolder
+            ):
+                remote_subfolder = ""
+            remote_subfolder = remote_subfolder[:80]
             cleaned.append({
                 "peer_id": peer_id,
                 "local_folder": folder,
+                "remote_subfolder": remote_subfolder,
                 "mode": "two-way",
             })
         return cleaned
@@ -169,26 +179,44 @@ class BackgroundSyncManager:
         except Exception:
             return None
 
-    def add_profile(self, peer_id, local_folder):
+    def add_profile(self, peer_id, local_folder, remote_subfolder=None):
         folder = Path(local_folder).expanduser().resolve()
         if not folder.is_dir():
             raise ValueError("Оберіть наявну папку для синхронізації.")
         peer_id = str(peer_id or "").strip()
         if not peer_id:
             raise ValueError("Не визначено комп’ютер для синхронізації.")
+        remote_subfolder = str(remote_subfolder or folder.name or "Shared").strip()
+        if (
+            not remote_subfolder
+            or remote_subfolder in (".", "..")
+            or "/" in remote_subfolder
+            or "\\" in remote_subfolder
+        ):
+            raise ValueError("Назва папки на віддаленому комп’ютері має бути одним ім’ям без шляхів.")
+        remote_subfolder = remote_subfolder[:80]
         profile = {
             "peer_id": peer_id,
             "local_folder": str(folder),
+            "remote_subfolder": remote_subfolder,
             "mode": "two-way",
         }
         with self._lock:
-            key = (peer_id, self._folder_key(folder))
-            if not any(
-                item["peer_id"] == peer_id and self._same_folder(item["local_folder"], folder)
+            existing = next((
+                item for item in self._profiles
+                if item["peer_id"] == peer_id
+                and self._same_folder(item["local_folder"], folder)
+            ), None)
+            if existing:
+                return existing
+            if any(
+                item["peer_id"] == peer_id
+                and item.get("remote_subfolder") == remote_subfolder
                 for item in self._profiles
             ):
-                self._profiles.append(profile)
-                save_setting("sync_profiles", self._profiles)
+                raise ValueError("Така назва віддаленої папки вже використовується для цього комп’ютера.")
+            self._profiles.append(profile)
+            save_setting("sync_profiles", self._profiles)
         self._wake.set()
         return profile
 
@@ -254,7 +282,9 @@ class BackgroundSyncManager:
                     continue
                 auth = HTTPDigestAuth("network", password)
             try:
-                count = self.sync_function(peer, auth, folder, profile["mode"])
+                sync_peer = dict(peer)
+                sync_peer["remote_subfolder"] = profile.get("remote_subfolder", "")
+                count = self.sync_function(sync_peer, auth, folder, profile["mode"])
                 self.on_status(
                     "Автосинхронізація: " + os.path.basename(folder)
                     + " — оновлено об’єктів: " + str(count)
