@@ -31,7 +31,7 @@ jobs:
 
       - name: Перевірка синтаксису
         run: |
-          python -m py_compile network_shared.py network_features.py phone_portal.py update_checker.py app_language.py discovery_protocol.py background_sync.py
+          python -m py_compile network_shared.py network_features.py phone_portal.py update_checker.py app_language.py discovery_protocol.py background_sync.py device_identity.py
           python -m unittest discover -s tests -v
 
       - name: Збірка EXE
