@@ -18,11 +18,12 @@ from network_features import TrayController, discover_lan_devices, enable_autost
 from app_language import get_language, set_language, load_settings, tr
 from phone_portal import PhonePortal
 from update_checker import check_latest_release, launch_update
+from discovery_protocol import normalize_discovery_peer
 from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
 
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.5.1"
 HTTP_PORT_DEFAULT = 8080
 HTTP_PORT_MAX = 8099
 DISCOVERY_PORT = 37020
@@ -181,8 +182,8 @@ class NetworkDiscovery:
         }
 
     def _broadcast(self):
-        if not self.sharing:
-            return
+        # Announce the running app even when folder sharing is disabled.
+        # This lets both computers discover each other before either opens a share.
         data = json.dumps(self._payload(), ensure_ascii=False).encode("utf-8")
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -205,8 +206,7 @@ class NetworkDiscovery:
 
     def _beacon(self):
         while not self.stop_event.is_set():
-            if self.sharing:
-                self._broadcast()
+            self._broadcast()
             self._remove_stale()
             self.stop_event.wait(DISCOVERY_INTERVAL)
 
@@ -225,24 +225,22 @@ class NetworkDiscovery:
                     break
                 try:
                     data = json.loads(raw.decode("utf-8"))
-                    if data.get("app") != "network-shared":
-                        continue
-                    if data.get("id") == self.device_id or not data.get("sharing"):
-                        continue
-                    peer = {
-                        "id": str(data.get("id", "")),
-                        "name": str(data.get("name") or address[0]),
-                        "ip": address[0],
-                        "port": int(data.get("port", HTTP_PORT_DEFAULT)),
-                        "share": str(data.get("share") or "Спільна папка"),
-                        "auth_required": bool(data.get("auth_required", True)),
-                        "version": str(data.get("version") or ""),
-                        "last_seen": time.time(),
-                    }
-                    if not peer["id"]:
+                    peer = normalize_discovery_peer(
+                        data, address, self.device_id, now=time.time()
+                    )
+                    if not peer:
                         continue
                     with self.lock:
+                        previous = self.peers.get(peer["id"])
                         self.peers[peer["id"]] = peer
+                        changed = (
+                            previous is None
+                            or any(previous.get(key) != peer.get(key)
+                                   for key in ("name", "ip", "port", "share",
+                                               "sharing", "auth_required", "version"))
+                        )
+                    if changed and self.on_change:
+                        self.on_change()
                 except (ValueError, TypeError, UnicodeDecodeError):
                     continue
         except OSError as exc:
@@ -1026,7 +1024,14 @@ class NetworkSharedApp:
             self.peer_ids.append(peer["id"])
             self.peer_list.insert(
                 tk.END,
-                f'●  {peer["name"]}     {peer["ip"]}     Папка: {peer["share"]}'
+                (
+                    f'●  {peer["name"]}     {peer["ip"]}     '
+                    + (
+                        f'Папка доступна: {peer["share"]}'
+                        if peer.get("sharing")
+                        else 'Програма онлайн • спільну папку не відкрито'
+                    )
+                )
             )
         if selected_id in self.peer_ids:
             index = self.peer_ids.index(selected_id)
@@ -1051,17 +1056,27 @@ class NetworkSharedApp:
         if index >= len(self.peer_ids):
             return
         peers_now = self.discovery.get_peers()
-        if not self.is_pro and len(peers_now) >= 2:
-            messagebox.showinfo(
-                "Network Shared PRO",
-                "У версії FREE можна підключити до одного іншого комп’ютера (2 комп’ютери разом). Для підключення до третього введіть email покупки та активуйте PRO."
-            )
-            return
         peer_id = self.peer_ids[index]
         peer = next((item for item in peers_now if item["id"] == peer_id), None)
         if not peer:
             self.refresh_peers()
             messagebox.showwarning("Network Shared", "Комп'ютер більше не доступний у мережі.")
+            return
+        if not peer.get("sharing"):
+            messagebox.showinfo(
+                "Network Shared",
+                f'Програма Network Shared запущена на комп’ютері {peer["name"]}, '
+                "але спільну папку ще не відкрито. Попросіть користувача натиснути "
+                "«Відкрити доступ до папки»."
+            )
+            return
+        active_peers = [item for item in peers_now if item.get("sharing")]
+        if not self.is_pro and len(active_peers) >= 2:
+            messagebox.showinfo(
+                "Network Shared PRO",
+                "У версії FREE можна працювати у мережі з двома комп’ютерами разом. "
+                "Для підключення третього комп’ютера активуйте PRO."
+            )
             return
         RemoteFolderWindow(self.root, peer)
 
