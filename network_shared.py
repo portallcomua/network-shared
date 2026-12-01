@@ -19,6 +19,7 @@ from app_language import get_language, set_language, load_settings, tr
 from phone_portal import PhonePortal
 from update_checker import check_latest_release, launch_update
 from discovery_protocol import normalize_discovery_peer
+from background_sync import BackgroundSyncManager
 from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
@@ -272,8 +273,9 @@ class NetworkDiscovery:
 class RemoteFolderWindow:
     """A small WebDAV file manager for the selected computer."""
 
-    def __init__(self, parent, peer):
+    def __init__(self, parent, peer, sync_manager=None):
         self.peer = peer
+        self.sync_manager = sync_manager
         self.current_path = ""
         self.auth = None
         if peer.get("auth_required", True):
@@ -312,9 +314,8 @@ class RemoteFolderWindow:
         tk.Button(buttons, text=tr("Завантажити файл на ПК", "Upload file to PC"), command=self.upload).pack(side="left", padx=5)
         tk.Button(buttons, text=tr("Зберегти на комп'ютер", "Save to this PC"), command=self.download).pack(side="left", padx=5)
         tk.Button(buttons, text=tr("Синхронізувати папку", "Sync folder"), command=self.sync_folder).pack(side="right")
-        tk.Button(buttons, text=tr("Автосинхронізація", "Auto sync"), command=self.start_auto_sync).pack(side="right", padx=6)
-        self.auto_sync_stop = threading.Event()
-        self.auto_sync_thread = None
+        tk.Button(buttons, text=tr("Додати папку в автосинхронізацію", "Add folder to auto sync"), command=self.start_auto_sync).pack(side="right", padx=6)
+        tk.Button(buttons, text=tr("Зупинити автосинхронізацію", "Stop auto sync"), command=self.stop_auto_sync).pack(side="right", padx=6)
         self.window.protocol("WM_DELETE_WINDOW", self.close_window)
         self.status_var = tk.StringVar(value=tr("Підключення...", "Connecting..."))
         tk.Label(self.window, textvariable=self.status_var, anchor="w", fg="#555").pack(
@@ -418,31 +419,55 @@ class RemoteFolderWindow:
             messagebox.showerror("Network Shared", f"Не вдалося передати файл:\n{exc}", parent=self.window)
 
     def close_window(self):
-        self.auto_sync_stop.set()
         self.window.destroy()
 
     def start_auto_sync(self):
-        if self.auto_sync_thread and self.auto_sync_thread.is_alive():
-            self.auto_sync_stop.set()
-            self.status_var.set("Автосинхронізацію зупинено.")
+        if not self.sync_manager:
+            self.status_var.set("Фонову синхронізацію не вдалося запустити.")
             return
-        local_folder = filedialog.askdirectory(parent=self.window, title="Оберіть локальну папку для постійної синхронізації")
+        local_folder = filedialog.askdirectory(
+            parent=self.window,
+            title=tr("Оберіть локальну папку для постійної синхронізації",
+                     "Choose a local folder for continuous synchronization")
+        )
         if not local_folder:
             return
-        if not messagebox.askyesno("Network Shared", "Увімкнути двосторонню синхронізацію кожні 60 секунд? Видалення не поширюються; конфліктні копії зберігаються.", parent=self.window):
+        if self.sync_manager.has_profile(self.peer["id"], local_folder):
+            self.status_var.set("Ця папка вже додана до автосинхронізації.")
             return
-        self.auto_sync_stop.clear()
-        def worker():
-            while not self.auto_sync_stop.is_set():
-                try:
-                    count = sync_webdav_folder(self.peer, self.auth, local_folder, "two-way")
-                    self.window.after(0, lambda c=count: self.status_var.set(f"Автосинхронізація: оновлено {c} об’єктів."))
-                except Exception as exc:
-                    self.window.after(0, lambda e=exc: self.status_var.set(f"Автосинхронізація: {e}"))
-                self.auto_sync_stop.wait(60)
-        self.auto_sync_thread = threading.Thread(target=worker, daemon=True)
-        self.auto_sync_thread.start()
-        self.status_var.set("Автосинхронізацію увімкнено. Інтервал: 60 секунд.")
+        if not messagebox.askyesno(
+            "Network Shared",
+            tr(
+                "Додати папку до постійної двосторонньої синхронізації? "
+                "Вона працюватиме у фоні, навіть якщо це вікно закрити. "
+                "Видалення файлів не поширюються; конфліктні копії зберігаються.",
+                "Add this folder to continuous two-way sync? It keeps running "
+                "in the background after this window closes. Deletions are not "
+                "propagated; conflicting copies are preserved."
+            ),
+            parent=self.window
+        ):
+            return
+        try:
+            self.sync_manager.add_profile(self.peer["id"], local_folder)
+            self.status_var.set(
+                tr("Папку додано. Фонова синхронізація працює, поки запущена програма.",
+                   "Folder added. Background sync runs while the app is running.")
+            )
+        except Exception as exc:
+            messagebox.showerror("Network Shared", str(exc), parent=self.window)
+
+    def stop_auto_sync(self):
+        if not self.sync_manager:
+            return
+        removed = self.sync_manager.remove_profiles(self.peer["id"])
+        self.status_var.set(
+            tr("Фонову синхронізацію для цього комп’ютера зупинено.",
+               "Background sync for this computer has been stopped.")
+            if removed else
+            tr("Для цього комп’ютера немає активних профілів синхронізації.",
+               "There are no sync profiles for this computer.")
+        )
 
     def sync_folder(self):
         local_folder = filedialog.askdirectory(parent=self.window, title=tr("Оберіть локальну папку для синхронізації", "Choose a local folder to sync"))
@@ -533,6 +558,12 @@ class NetworkSharedApp:
         self.discovery.start()
 
         self._build_ui()
+        self.sync_manager = BackgroundSyncManager(
+            self.discovery.get_peers,
+            lambda: self.share_password,
+            on_status=self._background_sync_status,
+        )
+        self.root.after(5000, self.sync_manager.start)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(1000, self.refresh_peers)
         self.root.after(2200, self.load_ad_banner)
@@ -688,6 +719,12 @@ class NetworkSharedApp:
             self.offer_info_var.set(tr("FREE: до 2 комп’ютерів. Для безлімітного доступу активуйте PRO.", "FREE: up to 2 computers. Activate PRO for unlimited access."))
             self.offer_price_var.set(tr("PRO не активовано: ", "PRO not active: ") + state)
 
+    def _background_sync_status(self, message):
+        try:
+            self.root.after(0, lambda value=message: self.status_var.set(value))
+        except Exception:
+            pass
+
     def show_window(self):
         self.root.deiconify()
         self.root.lift()
@@ -696,6 +733,8 @@ class NetworkSharedApp:
     def exit_app(self):
         if self.is_running:
             self.stop_server()
+        if getattr(self, "sync_manager", None):
+            self.sync_manager.stop()
         self.discovery.stop()
         if self.phone_portal:
             self.phone_portal.stop()
@@ -1078,7 +1117,7 @@ class NetworkSharedApp:
                 "Для підключення третього комп’ютера активуйте PRO."
             )
             return
-        RemoteFolderWindow(self.root, peer)
+        RemoteFolderWindow(self.root, peer, self.sync_manager)
 
     def on_close(self):
         self.root.withdraw()
