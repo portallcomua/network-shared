@@ -9,7 +9,7 @@ Windows application for simple file sharing between PCs on the same private Wi-F
 - PC-to-PC password is optional. It can be enabled in Access settings; when disabled, WebDAV sharing uses anonymous access on the trusted private LAN.
 - Phone access is a separate, password-protected, read-only web browser. It is restricted to the selected shared folder and does not expose the rest of the PC. The phone password is stored using Windows DPAPI.
 - Remote file manager supports browsing, downloading and uploading files between PCs.
-- Manual synchronization and saved background two-way sync profiles. Profiles continue working after the remote file window is closed and resume automatically when the app starts and the peer becomes available. Sync runs every 60 seconds while the app is running. Deletions are intentionally not propagated; overwritten versions are retained in `.NetworkShared-Versions`. This is scheduled background sync, not instantaneous real-time mirroring.
+- Manual synchronization and saved background two-way sync profiles. Each local sync profile uses its own named folder on the remote PC. Profiles continue working after the remote file window is closed and resume automatically when the app starts and the peer becomes available. Sync runs every 60 seconds while the app is running. Deletions are intentionally not propagated; overwritten versions are retained in `.NetworkShared-Versions`. This is scheduled background sync, not instantaneous real-time mirroring.
 - Ukrainian/English selection, automatically detected from Windows UI language on first launch. The choice is saved and applies after restart.
 - Windows tray mode and optional autostart. The background sync engine keeps running while the app is minimized to the tray.
 - Hidden PowerShell helper processes and firewall rules restricted to Private/Domain networks. Windows may still show a one-time UAC prompt to create firewall rules.
@@ -25,7 +25,7 @@ Windows application for simple file sharing between PCs on the same private Wi-F
 4. Other running Network Shared PCs appear automatically, even before sharing is enabled. To exchange files, open sharing on the computer whose folder should be accessible.
 5. Select the peer and connect.
 6. To access files from a phone, choose Set up phone access, set a password, then open the displayed local IP and port on the phone while it is connected to the same Wi-Fi. Enter the phone password when prompted.
-7. For background sync, open a peer, add one or more local folders to auto sync, and confirm. Profiles are saved and continue after the remote window closes; they resume on the next app launch. To run them without manually opening the app, enable Windows autostart.
+7. For background sync, open a peer, add one or more local folders to auto sync, and choose a separate destination folder name for each on the remote PC. This prevents different local folders from overwriting one another. Profiles are saved and continue after the remote window closes; they resume on the next app launch. To run them without manually opening the app, enable Windows autostart.
 
 ## Network requirements
 
