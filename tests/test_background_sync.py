@@ -8,13 +8,13 @@ from background_sync import BackgroundSyncManager
 
 class BackgroundSyncManagerTests(unittest.TestCase):
     def make_manager(self):
-        self.saved = {}
-        return BackgroundSyncManager(
-            get_peers=lambda: [],
-            get_password=lambda: None,
-            sync_function=lambda *_args: 0,
-            interval=15,
-        )
+        with patch("background_sync.load_settings", return_value={}):
+            return BackgroundSyncManager(
+                get_peers=lambda: [],
+                get_password=lambda _peer_id: None,
+                sync_function=lambda *_args: 0,
+                interval=15,
+            )
 
     def test_clean_profiles_discards_invalid_and_duplicate_entries(self):
         with tempfile.TemporaryDirectory() as folder:
