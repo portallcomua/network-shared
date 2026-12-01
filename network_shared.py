@@ -787,6 +787,9 @@ class NetworkSharedApp:
             state = (status or {}).get("state", "unavailable")
             self.offer_info_var.set(tr("FREE: до 2 комп’ютерів. Для безлімітного доступу активуйте PRO.", "FREE: up to 2 computers. Activate PRO for unlimited access."))
             self.offer_price_var.set(tr("PRO не активовано: ", "PRO not active: ") + state)
+        if self.is_pro:
+            self.device_limit_blocked = False
+        self.root.after(500, self.register_device)
 
     def _background_sync_status(self, message):
         try:
