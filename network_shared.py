@@ -1092,18 +1092,20 @@ class NetworkSharedApp:
                 pass
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
 
-    def _reconcile_group_id(self):
-        peers = self.discovery.get_peers()
-        group_ids = [
-            item.get("group_id") for item in peers
-            if item.get("group_id")
-        ]
-        candidates = [self.discovery.group_id] + group_ids
-        selected = min(candidates)
-        if selected != self.discovery.group_id:
-            self.discovery.set_group_id(selected)
-            save_setting("group_id", selected)
-            self.register_device()
+    def _join_peer_group(self, peer):
+        peer_group = str(peer.get("group_id") or "")
+        if not peer_group or peer_group == self.discovery.group_id:
+            return False
+        self.discovery.set_group_id(peer_group)
+        save_setting("group_id", peer_group)
+        self.device_registration_checked = False
+        self.device_limit_blocked = False
+        self.register_device()
+        self.status_var.set(
+            tr("Приєднуємо пристрій до мережевої групи вибраного ПК...",
+               "Joining the selected PC's network group...")
+        )
+        return True
 
     def register_device(self):
         if not hasattr(self, "discovery"):
@@ -1186,7 +1188,6 @@ class NetworkSharedApp:
     def _discovery_changed(self):
         try:
             self.root.after(0, self.refresh_peers)
-            self.root.after(0, self._reconcile_group_id)
         except Exception:
             pass
         manager = getattr(self, "sync_manager", None)
@@ -1404,6 +1405,8 @@ class NetworkSharedApp:
         if not peer:
             self.refresh_peers()
             messagebox.showwarning("Network Shared", "Комп'ютер більше не доступний у мережі.")
+            return
+        if self._join_peer_group(peer):
             return
         if not peer.get("sharing"):
             messagebox.showinfo(
