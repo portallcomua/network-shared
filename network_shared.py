@@ -1208,6 +1208,19 @@ class NetworkSharedApp:
             self.start_server()
 
     def start_server(self):
+        if not self.device_registration_checked:
+            self._pending_start_server = True
+            self.register_device()
+            self.status_var.set(tr("Перевіряємо реєстрацію пристрою...", "Checking device registration..."))
+            return
+        if self.device_limit_blocked and not self.is_pro:
+            messagebox.showwarning(
+                "Network Shared PRO",
+                tr("Ліміт FREE — два пристрої. Активуйте PRO для додаткових комп’ютерів.",
+                   "FREE is limited to two devices. Activate PRO for additional computers."),
+                parent=self.root,
+            )
+            return
         if not os.path.isdir(self.shared_folder):
             try:
                 os.makedirs(self.shared_folder, exist_ok=True)
@@ -1360,6 +1373,18 @@ class NetworkSharedApp:
         self.root.after(1000, self.refresh_peers)
 
     def connect_selected(self, _event=None):
+        if not self.device_registration_checked:
+            self.register_device()
+            self.status_var.set(tr("Перевіряємо реєстрацію пристрою...", "Checking device registration..."))
+            return
+        if self.device_limit_blocked and not self.is_pro:
+            messagebox.showwarning(
+                "Network Shared PRO",
+                tr("Ліміт FREE — два пристрої. Активуйте PRO для додаткових комп’ютерів.",
+                   "FREE is limited to two devices. Activate PRO for additional computers."),
+                parent=self.root,
+            )
+            return
         selection = self.peer_list.curselection()
         if not selection:
             messagebox.showinfo("Network Shared", "Спочатку оберіть комп'ютер зі списку.")
