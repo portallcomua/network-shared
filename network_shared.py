@@ -967,7 +967,7 @@ class NetworkSharedApp:
         entered = (self.pro_email_var.get() or "").strip()
         email = self.pro_email if "@" in self.pro_email else ""
         if identity_mode == "domain":
-            identity = entered or self.pro_domain
+            identity = self.pro_domain or (entered if "@" not in entered else "")
             if not identity:
                 identity = simpledialog.askstring(
                     tr("Network Shared PRO", "Network Shared PRO"),
@@ -1025,6 +1025,7 @@ class NetworkSharedApp:
         if identity and "@" not in identity:
             self.pro_domain = identity
             save_setting("pro_domain", identity)
+            self.pro_email_var.set(identity)
         comment = str(result.get("comment") or "")
         if comment:
             try:
