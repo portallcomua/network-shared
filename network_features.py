@@ -31,35 +31,63 @@ APP_NAME = "Network Shared"
 
 
 def _private_ipv4_interfaces():
-    """Return (ip, netmask) pairs from Windows ipconfig output."""
+    """Return active private IPv4 interfaces, preferring physical LAN adapters."""
+    pairs = []
+    try:
+        import psutil
+        stats = psutil.net_if_stats()
+        addresses = psutil.net_if_addrs()
+        virtual = ("virtual", "vmware", "virtualbox", "hyper-v", "vethernet",
+                   "docker", "wsl", "loopback", "tunnel", "vpn", "tap", "tun")
+        for name, entries in addresses.items():
+            if any(word in name.casefold() for word in virtual):
+                continue
+            state = stats.get(name)
+            if state is not None and not state.isup:
+                continue
+            for entry in entries:
+                if entry.family != socket.AF_INET or not entry.address or not entry.netmask:
+                    continue
+                try:
+                    address = ipaddress.IPv4Address(entry.address)
+                    network = ipaddress.IPv4Network((entry.address, entry.netmask), strict=False)
+                    if address.is_private and not address.is_loopback and not address.is_link_local and network.prefixlen >= 16:
+                        pairs.append((str(address), str(network)))
+                except ValueError:
+                    continue
+        if pairs:
+            return sorted(set(pairs))
+    except Exception:
+        pass
+
+    # Fallback for Windows without psutil: use the OEM code page and support Ukrainian labels.
     if os.name != "nt":
         return []
     try:
+        import ctypes
+        encoding = "cp{}".format(ctypes.windll.kernel32.GetOEMCP() or 866)
         output = subprocess.check_output(
-            ["ipconfig"], text=True, encoding="utf-8", errors="ignore",
+            ["ipconfig"], text=True, encoding=encoding, errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=8
         )
     except Exception:
         return []
-    pairs, current_ip, mask = [], None, None
+    pairs, current_ip = [], None
     for line in output.splitlines():
-        ip_match = re.search(r"(?:IPv4 Address|IPv4-адрес)[^:]*:\s*([\d.]+)", line, re.I)
-        mask_match = re.search(r"(?:Subnet Mask|Маска подсети)[^:]*:\s*([\d.]+)", line, re.I)
+        ip_match = re.search(r"(?:IPv4 Address|IPv4-адрес|IPv4-адреса)[^:]*:\\s*([\\d.]+)", line, re.I)
+        mask_match = re.search(r"(?:Subnet Mask|Маска подсети|Маска підмережі)[^:]*:\\s*([\\d.]+)", line, re.I)
         if ip_match:
             current_ip = ip_match.group(1)
-            mask = None
         elif mask_match and current_ip:
-            mask = mask_match.group(1)
             try:
                 address = ipaddress.IPv4Address(current_ip)
-                network = ipaddress.IPv4Network((current_ip, mask), strict=False)
+                network = ipaddress.IPv4Network((current_ip, mask_match.group(1)), strict=False)
                 if address.is_private and not address.is_loopback and network.prefixlen >= 16:
                     pairs.append((current_ip, str(network)))
             except ValueError:
                 pass
             current_ip = None
-    return pairs
-
+    return sorted(set(pairs))
 
 def _ping_host(ip):
     try:
