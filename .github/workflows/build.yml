@@ -40,6 +40,10 @@ jobs:
         run: |
           pyinstaller --noconfirm --clean --noconsole --onedir --contents-directory _internal --collect-all wsgidav --collect-all cheroot --collect-all requests --collect-all pystray --collect-all PIL --collect-all tkinterdnd2 --collect-all zeroconf --icon=icon.ico --add-data "icon.ico;." --name Network-Shared network_shared.py
 
+      - name: Створення portable EXE для вбудованого оновлювача
+        run: |
+          pyinstaller --noconfirm --clean --noconsole --onefile --distpath dist/standalone --workpath build/standalone --collect-all wsgidav --collect-all cheroot --collect-all requests --collect-all pystray --collect-all PIL --collect-all tkinterdnd2 --collect-all zeroconf --icon=icon.ico --add-data "icon.ico;." --name Network-Shared network_shared.py
+
       - name: Створення Inno Setup інсталятора
         shell: pwsh
         run: |
@@ -58,6 +62,7 @@ jobs:
           path: |
             dist/Network-Shared-Setup.exe
             dist/Network-Shared-Portable.zip
+            dist/standalone/Network-Shared.exe
 
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'

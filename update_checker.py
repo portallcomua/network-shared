@@ -26,7 +26,10 @@ def check_latest_release(current_version, timeout=8):
         release = response.json()
         tag = str(release.get("tag_name") or "")
         assets = release.get("assets") or []
-        exe = next((a for a in assets if str(a.get("name", "")).lower().endswith(".exe")), None)
+        exe = next((a for a in assets if str(a.get("name", "")).lower() == "network-shared.exe"), None)
+        if exe is None:
+            exe = next((a for a in assets if str(a.get("name", "")).lower().endswith(".exe")
+                        and "setup" not in str(a.get("name", "")).lower()), None)
         return {
             "version": tag.lstrip("v"),
             "available": _version(tag) > _version(current_version),
