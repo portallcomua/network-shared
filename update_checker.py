@@ -50,17 +50,23 @@ def launch_update(download_url):
             if chunk:
                 output.write(chunk)
     current = Path(sys.executable).resolve()
-    batch = Path(tempfile.gettempdir()) / "network-shared-update.cmd"
+    script_path = Path(tempfile.gettempdir()) / "network-shared-update.ps1"
+    def ps_quote(value):
+        return "'" + str(value).replace("'", "''") + "'"
     script = (
-        "@echo off\r\n"
-        "set \"NEW=" + str(temp_exe) + "\"\r\n"
-        "set \"OLD=" + str(current) + "\"\r\n"
-        "timeout /t 2 /nobreak >nul\r\n"
-        "copy /y \"%NEW%\" \"%OLD%\" >nul 2>&1\r\n"
-        "if errorlevel 1 (start \"\" \"%NEW%\") else (start \"\" \"%OLD%\")\r\n"
-        "del \"%NEW%\" >nul 2>&1\r\n"
-        "del \"%~f0\" >nul 2>&1\r\n"
+        "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+        "Start-Sleep -Seconds 2\r\n"
+        "$new = " + ps_quote(temp_exe) + "\r\n"
+        "$old = " + ps_quote(current) + "\r\n"
+        "try { Copy-Item -LiteralPath $new -Destination $old -Force -ErrorAction Stop; Start-Process -FilePath $old } "
+        "catch { Start-Process -FilePath $new }\r\n"
+        "Start-Sleep -Seconds 2\r\n"
+        "Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue\r\n"
+        "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\r\n"
     )
-    batch.write_text(script, encoding="utf-8")
-    subprocess.Popen(["cmd.exe", "/c", str(batch)], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True)
+    script_path.write_text(script, encoding="utf-8-sig")
+    subprocess.Popen(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script_path)],
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True
+    )
     os._exit(0)
