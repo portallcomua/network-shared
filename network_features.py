@@ -184,6 +184,55 @@ def discover_lan_devices(timeout=3.5):
     return sorted(found.values(), key=lambda x: tuple(int(p) for p in x["ip"].split(".")))
 
 
+
+def probe_network_shared_devices(devices, ports=range(8080, 8100), timeout=0.18):
+    """Find Network Shared WebDAV servers when UDP multicast/broadcast is unavailable."""
+    import requests
+
+    def probe(device):
+        ip = str(device.get("ip") or "")
+        for port in ports:
+            try:
+                with socket.create_connection((ip, int(port)), timeout=timeout):
+                    response = requests.request(
+                        "PROPFIND", "http://{}:{}/".format(ip, port),
+                        headers={"Depth": "0"},
+                        data='<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+                        timeout=(timeout, 0.8), allow_redirects=False
+                    )
+                if response.status_code in (207, 401):
+                    digest = "digest" in response.headers.get("WWW-Authenticate", "").lower()
+                    return {
+                        "id": "tcp-probe-{}-{}".format(ip, port),
+                        "group_id": "",
+                        "name": device.get("name") or device.get("display_name") or ip,
+                        "ip": ip,
+                        "port": int(port),
+                        "share": "Спільна папка",
+                        "sharing": True,
+                        "auth_required": digest or response.status_code == 401,
+                        "version": "",
+                        "last_seen": time.time(),
+                    }
+            except Exception:
+                continue
+        return None
+
+    found = []
+    if not devices:
+        return found
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(48, len(devices))) as pool:
+        futures = [pool.submit(probe, device) for device in devices]
+        for future in concurrent.futures.as_completed(futures, timeout=4.0):
+            try:
+                peer = future.result()
+                if peer:
+                    found.append(peer)
+            except Exception:
+                continue
+    return found
+
+
 def enable_autostart(executable=None):
     """Register current app for the signed-in Windows user."""
     if os.name != "nt" or winreg is None:
