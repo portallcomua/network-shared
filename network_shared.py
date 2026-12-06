@@ -445,6 +445,13 @@ class RemoteFolderWindow:
         local_path = edit_root / (self.peer["id"][:8] + "_" + entry["name"])
         self.status_var.set(tr("Завантажуємо файл для редагування...", "Downloading file for editing..."))
 
+        def digest_file(path):
+            digest = hashlib.sha256()
+            with open(path, "rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+
         def worker():
             try:
                 response = requests.get(self._url(remote_path), auth=self.auth, stream=True, timeout=(15, 900))
@@ -454,7 +461,7 @@ class RemoteFolderWindow:
                         if chunk:
                             output.write(chunk)
                 initial_mtime = local_path.stat().st_mtime_ns
-                initial_hash = hashlib.sha256(local_path.read_bytes()).hexdigest()
+                initial_hash = digest_file(local_path)
                 os.startfile(str(local_path)) if os.name == "nt" else None
                 self.window.after(0, lambda: self.status_var.set(
                     tr("Файл відкрито. Збережіть його у програмі — зміни буде надіслано на інший ПК.",
@@ -473,7 +480,7 @@ class RemoteFolderWindow:
                             mtime = local_path.stat().st_mtime_ns
                             if mtime != last_mtime:
                                 last_mtime = mtime
-                                digest = hashlib.sha256(local_path.read_bytes()).hexdigest()
+                                digest = digest_file(local_path)
                                 if digest != last_hash:
                                     with local_path.open("rb") as stream:
                                         result = requests.put(self._url(remote_path), data=stream,
