@@ -154,12 +154,20 @@ class NetworkDiscovery:
         self.listener_thread = None
         self.beacon_thread = None
         self.listener_error = ""
+        self.mdns = None
+        self.mdns_browser = None
+        self.mdns_info = None
+        self.mdns_thread = None
+        self.mdns_lock = threading.RLock()
+        self.mdns_names = {}
 
     def start(self):
         self.listener_thread = threading.Thread(target=self._listen, daemon=True)
         self.listener_thread.start()
         self.beacon_thread = threading.Thread(target=self._beacon, daemon=True)
         self.beacon_thread.start()
+        self.mdns_thread = threading.Thread(target=self._start_mdns, daemon=True)
+        self.mdns_thread.start()
 
     def set_sharing(self, enabled, share_name="", http_port=None, auth_required=True):
         self.sharing = bool(enabled)
@@ -168,6 +176,7 @@ class NetworkDiscovery:
         if http_port is not None:
             self.http_port = int(http_port)
         self._broadcast()
+        threading.Thread(target=self._publish_mdns, daemon=True).start()
 
     def set_group_id(self, group_id):
         self.group_id = str(group_id)
@@ -176,6 +185,109 @@ class NetworkDiscovery:
     def stop(self):
         self.stop_event.set()
         self.sharing = False
+        try:
+            if self.mdns and self.mdns_info:
+                self.mdns.unregister_service(self.mdns_info)
+            if self.mdns:
+                self.mdns.close()
+        except Exception:
+            pass
+
+    def _start_mdns(self):
+        try:
+            from zeroconf import Zeroconf, ServiceBrowser
+            self.mdns = Zeroconf()
+            self._publish_mdns()
+            discovery = self
+
+            class Listener:
+                def add_service(self, zeroconf, service_type, name):
+                    try:
+                        info = zeroconf.get_service_info(service_type, name, timeout=1200)
+                        if not info:
+                            return
+                        props = {
+                            (key.decode("utf-8") if isinstance(key, bytes) else str(key)):
+                            (value.decode("utf-8") if isinstance(value, bytes) else str(value))
+                            for key, value in (info.properties or {}).items()
+                        }
+                        data = {
+                            "app": "network-shared",
+                            "id": props.get("id", ""),
+                            "group_id": props.get("group_id", ""),
+                            "name": props.get("name", name),
+                            "port": info.port,
+                            "sharing": props.get("sharing") == "1",
+                            "auth_required": props.get("auth_required") == "1",
+                            "share": props.get("share", ""),
+                            "version": props.get("version", ""),
+                        }
+                        for address in info.parsed_addresses():
+                            if ":" in address:
+                                continue
+                            peer = normalize_discovery_peer(data, (address, 0), discovery.device_id)
+                            if peer:
+                                with discovery.lock:
+                                    discovery.peers[peer["id"]] = peer
+                                discovery.mdns_names[name] = peer["id"]
+                                if discovery.on_change:
+                                    discovery.on_change()
+                                break
+                    except Exception:
+                        return
+
+                def update_service(self, zeroconf, service_type, name):
+                    self.add_service(zeroconf, service_type, name)
+
+                def remove_service(self, zeroconf, service_type, name):
+                    peer_id = discovery.mdns_names.pop(name, None)
+                    if peer_id:
+                        with discovery.lock:
+                            discovery.peers.pop(peer_id, None)
+                        if discovery.on_change:
+                            discovery.on_change()
+
+            self.mdns_browser = ServiceBrowser(self.mdns, "_networkshared._tcp.local.", Listener())
+        except Exception:
+            # UDP discovery remains available if mDNS is unsupported or blocked.
+            self.mdns = None
+
+    def _publish_mdns(self):
+        if not self.mdns:
+            return
+        try:
+            from zeroconf import ServiceInfo
+            with self.mdns_lock:
+                ip = get_local_ip()
+                if ip == "127.0.0.1":
+                    return
+                properties = {
+                    "id": self.device_id,
+                    "group_id": self.group_id,
+                    "name": self.hostname,
+                    "sharing": "1" if self.sharing else "0",
+                    "auth_required": "1" if self.auth_required else "0",
+                    "share": self.share_name or "",
+                    "version": APP_VERSION,
+                }
+                properties = {key: str(value).encode("utf-8") for key, value in properties.items()}
+                info = ServiceInfo(
+                    "_networkshared._tcp.local.",
+                    "NetworkShared-{}._networkshared._tcp.local.".format(self.device_id[:8]),
+                    addresses=[socket.inet_aton(ip)],
+                    port=int(self.http_port),
+                    properties=properties,
+                    server=(self.hostname.replace(" ", "-") + ".local."),
+                )
+                if self.mdns_info:
+                    try:
+                        self.mdns.unregister_service(self.mdns_info)
+                    except Exception:
+                        pass
+                self.mdns.register_service(info, allow_name_change=True)
+                self.mdns_info = info
+        except Exception:
+            pass
 
     def _payload(self):
         return {
