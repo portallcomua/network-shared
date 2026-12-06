@@ -74,8 +74,8 @@ def _private_ipv4_interfaces():
         return []
     pairs, current_ip = [], None
     for line in output.splitlines():
-        ip_match = re.search(r"(?:IPv4 Address|IPv4-адрес|IPv4-адреса)[^:]*:\\s*([\\d.]+)", line, re.I)
-        mask_match = re.search(r"(?:Subnet Mask|Маска подсети|Маска підмережі)[^:]*:\\s*([\\d.]+)", line, re.I)
+        ip_match = re.search(r"(?:IPv4 Address|IPv4-адрес|IPv4-адреса)[^:]*:\s*([\d.]+)", line, re.I)
+        mask_match = re.search(r"(?:Subnet Mask|Маска подсети|Маска підмережі)[^:]*:\s*([\d.]+)", line, re.I)
         if ip_match:
             current_ip = ip_match.group(1)
         elif mask_match and current_ip:
