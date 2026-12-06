@@ -873,36 +873,54 @@ class NetworkSharedApp:
             messagebox.showinfo("Оновлення", "Нова версія є, але EXE ще не прикріплено до GitHub Release.")
 
     def configure_phone_access(self):
-        password = simpledialog.askstring("Доступ із телефона", "Створіть пароль для телефона (мінімум 8 символів):", parent=self.root, show="*")
-        if not password:
-            return
-        if len(password) < 8:
-            messagebox.showwarning("Доступ із телефона", "Пароль має містити щонайменше 8 символів.")
-            return
-        confirm = simpledialog.askstring("Доступ із телефона", "Повторіть пароль:", parent=self.root, show="*")
-        if password != confirm:
-            messagebox.showwarning("Доступ із телефона", "Паролі не збігаються.")
-            return
-        self.share_password = password
-        try:
-            save_share_password(password)
-        except Exception as exc:
-            messagebox.showerror("Доступ із телефона", f"Не вдалося зберегти пароль: {exc}")
-            return
-        self.start_phone_portal()
+        self.start_phone_portal(show_qr=True)
 
-    def start_phone_portal(self):
-        if not self.share_password:
-            self.phone_status_var.set("Доступ із телефона: спочатку задайте окремий пароль.")
-            return
+    def start_phone_portal(self, show_qr=False):
         try:
-            if self.phone_portal:
-                self.phone_portal.stop()
-            self.phone_portal = PhonePortal(self.shared_folder, self.share_password)
-            self.phone_portal.start()
-            self.phone_status_var.set(f"Телефон: http://{get_local_ip()}:{self.phone_portal.port}  •  пароль обов’язковий")
+            if not self.phone_portal:
+                self.phone_portal = PhonePortal(self.shared_folder)
+                self.phone_portal.start()
+            url = "http://{}:{}/?t={}".format(
+                get_local_ip(), self.phone_portal.port, self.phone_portal.token
+            )
+            self.phone_status_var.set(tr(
+                "Доступ із телефона готовий — відкрийте QR-код.",
+                "Phone access is ready — open the QR code."
+            ))
+            if show_qr:
+                self.show_phone_qr(url)
         except Exception as exc:
             self.phone_status_var.set("Не вдалося запустити доступ із телефона: " + str(exc))
+
+    def show_phone_qr(self, url):
+        try:
+            import qrcode
+            from PIL import ImageTk
+            qr_image = qrcode.make(url).convert("RGB")
+            photo = ImageTk.PhotoImage(qr_image)
+            dialog = tk.Toplevel(self.root)
+            dialog.title(tr("Підключення телефона", "Connect phone"))
+            dialog.geometry("360x430")
+            dialog.resizable(False, False)
+            tk.Label(
+                dialog,
+                text=tr("Відскануйте QR-код камерою телефона", "Scan this QR code with your phone camera"),
+                font=("Segoe UI", 11, "bold"), wraplength=320
+            ).pack(padx=14, pady=(16, 8))
+            image_label = tk.Label(dialog, image=photo)
+            image_label.image = photo
+            image_label.pack(pady=8)
+            tk.Label(dialog, text=url, wraplength=320, justify="center").pack(padx=12, pady=8)
+            tk.Button(
+                dialog, text=tr("Копіювати посилання", "Copy link"),
+                command=lambda: (self.root.clipboard_clear(), self.root.clipboard_append(url))
+            ).pack(pady=6)
+        except Exception as exc:
+            messagebox.showerror(
+                "Network Shared",
+                tr("Не вдалося створити QR-код: ", "Could not create QR code: ") + str(exc),
+                parent=self.root
+            )
 
     def change_pc_auth(self):
         enabled = bool(self.pc_auth_var.get())
