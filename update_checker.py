@@ -26,10 +26,12 @@ def check_latest_release(current_version, timeout=8):
         release = response.json()
         tag = str(release.get("tag_name") or "")
         assets = release.get("assets") or []
-        exe = next((a for a in assets if str(a.get("name", "")).lower() == "network-shared.exe"), None)
+        installed_dir = str(Path(sys.executable).resolve().parent).lower()
+        is_installed = ("\\program files\\" in installed_dir or "\\program files (x86)\\" in installed_dir)
+        preferred = "network-shared-setup.exe" if is_installed else "network-shared.exe"
+        exe = next((a for a in assets if str(a.get("name", "")).lower() == preferred), None)
         if exe is None:
-            exe = next((a for a in assets if str(a.get("name", "")).lower().endswith(".exe")
-                        and "setup" not in str(a.get("name", "")).lower()), None)
+            exe = next((a for a in assets if str(a.get("name", "")).lower() == "network-shared.exe"), None)
         return {
             "version": tag.lstrip("v"),
             "available": _version(tag) > _version(current_version),
@@ -47,11 +49,20 @@ def launch_update(download_url):
         raise ValueError("Неприпустиме посилання на оновлення.")
     response = requests.get(download_url, timeout=90, stream=True, headers={"User-Agent": "Network-Shared-Updater"})
     response.raise_for_status()
-    temp_exe = Path(tempfile.gettempdir()) / "Network-Shared-update.exe"
+    is_setup = "network-shared-setup.exe" in download_url.lower()
+    temp_exe = Path(tempfile.gettempdir()) / ("Network-Shared-Setup-update.exe" if is_setup else "Network-Shared-update.exe")
     with temp_exe.open("wb") as output:
         for chunk in response.iter_content(1024 * 1024):
             if chunk:
                 output.write(chunk)
+    if is_setup:
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+             "Start-Process -FilePath '" + str(temp_exe).replace("'", "''") +
+             "' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Verb RunAs"],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True
+        )
+        os._exit(0)
     current = Path(sys.executable).resolve()
     script_path = Path(tempfile.gettempdir()) / "network-shared-update.ps1"
     def ps_quote(value):
