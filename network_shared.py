@@ -323,14 +323,23 @@ class RemoteFolderWindow:
         self.listbox.bind("<Double-Button-1>", self.open_selected)
 
         buttons = tk.Frame(self.window)
-        buttons.pack(fill="x", padx=12, pady=10)
-        tk.Button(buttons, text=tr("← Назад", "← Back"), command=self.go_up).pack(side="left")
-        tk.Button(buttons, text=tr("Оновити", "Refresh"), command=self.refresh).pack(side="left", padx=5)
-        tk.Button(buttons, text=tr("Завантажити файл на ПК", "Upload file to PC"), command=self.upload).pack(side="left", padx=5)
-        tk.Button(buttons, text=tr("Зберегти на комп'ютер", "Save to this PC"), command=self.download).pack(side="left", padx=5)
-        tk.Button(buttons, text=tr("Синхронізувати папку", "Sync folder"), command=self.sync_folder).pack(side="right")
-        tk.Button(buttons, text=tr("Додати папку в автосинхронізацію", "Add folder to auto sync"), command=self.start_auto_sync).pack(side="right", padx=6)
-        tk.Button(buttons, text=tr("Зупинити автосинхронізацію", "Stop auto sync"), command=self.stop_auto_sync).pack(side="right", padx=6)
+        buttons.pack(fill="x", padx=12, pady=8)
+        actions = [
+            (tr("← Назад", "← Back"), self.go_up),
+            (tr("Оновити", "Refresh"), self.refresh),
+            (tr("Створити папку", "New folder"), self.create_folder),
+            (tr("Новий TXT", "New TXT"), self.create_text_file),
+            (tr("Передати файл", "Upload file"), self.upload),
+            (tr("Завантажити", "Download"), self.download),
+            (tr("Перейменувати", "Rename"), self.rename_selected),
+            (tr("Видалити", "Delete"), self.delete_selected),
+            (tr("Синхронізувати", "Sync folder"), self.sync_folder),
+        ]
+        for index, (label, command) in enumerate(actions):
+            button = tk.Button(buttons, text=label, command=command)
+            button.grid(row=index // 3, column=index % 3, padx=3, pady=3, sticky="ew")
+        for column in range(3):
+            buttons.grid_columnconfigure(column, weight=1)
         self.window.protocol("WM_DELETE_WINDOW", self.close_window)
         self.status_var = tk.StringVar(value=tr("Підключення...", "Connecting..."))
         tk.Label(self.window, textvariable=self.status_var, anchor="w", fg="#555").pack(
@@ -349,13 +358,16 @@ class RemoteFolderWindow:
         return f'http://{self.peer["ip"]}:{self.peer["port"]}/' + suffix
 
     def refresh(self):
+        self.status_var.set(tr("Оновлюємо список...", "Refreshing file list..."))
+        threading.Thread(target=self._refresh_worker, daemon=True).start()
+
+    def _refresh_worker(self):
         try:
             response = requests.request(
                 "PROPFIND", self._url(),
                 headers={"Depth": "1"},
                 data='<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>',
-                auth=self.auth,
-                timeout=6
+                auth=self.auth, timeout=15
             )
             response.raise_for_status()
             root = ET.fromstring(response.content)
@@ -370,23 +382,25 @@ class RemoteFolderWindow:
                 if not name:
                     continue
                 is_dir = item.find(".//{DAV:}resourcetype/{DAV:}collection") is not None
-                size_text = item.findtext(".//{DAV:}getcontentlength", "0")
                 try:
-                    size = int(size_text or 0)
+                    size = int(item.findtext(".//{DAV:}getcontentlength", "0") or 0)
                 except ValueError:
                     size = 0
                 entries.append({"name": name, "is_dir": is_dir, "size": size})
             entries.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
-            self.entries = entries
-            self.listbox.delete(0, tk.END)
-            for entry in entries:
-                prefix = "📁 " if entry["is_dir"] else "📄 "
-                suffix = "" if entry["is_dir"] else f'  ({self._format_size(entry["size"])})'
-                self.listbox.insert(tk.END, prefix + entry["name"] + suffix)
-            self.path_var.set("/" + self.current_path if self.current_path else "/")
-            self.status_var.set(f"Елементів: {len(entries)}")
+            self.window.after(0, lambda data=entries: self._apply_entries(data))
         except Exception as exc:
-            self.status_var.set(f"Помилка підключення: {exc}")
+            self.window.after(0, lambda error=exc: self.status_var.set("Помилка підключення: {}".format(error)))
+
+    def _apply_entries(self, entries):
+        self.entries = entries
+        self.listbox.delete(0, tk.END)
+        for entry in entries:
+            prefix = "📁 " if entry["is_dir"] else "📄 "
+            suffix = "" if entry["is_dir"] else "  ({})".format(self._format_size(entry["size"]))
+            self.listbox.insert(tk.END, prefix + entry["name"] + suffix)
+        self.path_var.set("/" + self.current_path if self.current_path else "/")
+        self.status_var.set("Елементів: {}".format(len(entries)))
 
     @staticmethod
     def _format_size(size):
@@ -418,20 +432,79 @@ class RemoteFolderWindow:
             self.current_path = self.current_path.rsplit("/", 1)[0] if "/" in self.current_path else ""
             self.refresh()
 
+    def _remote_action(self, label, operation, success=None):
+        self.status_var.set(label)
+        def worker():
+            try:
+                operation()
+                def done():
+                    self.status_var.set(tr("Готово.", "Done."))
+                    if success:
+                        success()
+                    else:
+                        self.refresh()
+                self.window.after(0, done)
+            except Exception as exc:
+                self.window.after(0, lambda error=exc: self.status_var.set("Помилка: {}".format(error)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def create_folder(self):
+        name = simpledialog.askstring(tr("Нова папка", "New folder"), tr("Назва папки:", "Folder name:"), parent=self.window)
+        if not name:
+            return
+        remote = "/".join(filter(None, [self.current_path, name.strip()])) + "/"
+        self._remote_action(tr("Створюємо папку...", "Creating folder..."),
+            lambda: requests.request("MKCOL", self._url(remote), auth=self.auth, timeout=30).raise_for_status())
+
+    def create_text_file(self):
+        name = simpledialog.askstring(tr("Новий текстовий файл", "New text file"), tr("Назва файлу:", "File name:"), parent=self.window, initialvalue="Нотатка.txt")
+        if not name:
+            return
+        remote = "/".join(filter(None, [self.current_path, name.strip()]))
+        def put():
+            response = requests.put(self._url(remote), data=b"", auth=self.auth, timeout=30)
+            response.raise_for_status()
+        self._remote_action(tr("Створюємо файл...", "Creating file..."), put)
+
+    def rename_selected(self):
+        entry = self.selected_entry()
+        if not entry:
+            return
+        name = simpledialog.askstring(tr("Перейменувати", "Rename"), tr("Нова назва:", "New name:"), parent=self.window, initialvalue=entry["name"])
+        if not name or name == entry["name"]:
+            return
+        old = "/".join(filter(None, [self.current_path, entry["name"]])) + ("/" if entry["is_dir"] else "")
+        new = "/".join(filter(None, [self.current_path, name.strip()])) + ("/" if entry["is_dir"] else "")
+        def move():
+            response = requests.request("MOVE", self._url(old),
+                headers={"Destination": self._url(new), "Overwrite": "F"},
+                auth=self.auth, timeout=60)
+            response.raise_for_status()
+        self._remote_action(tr("Перейменовуємо...", "Renaming..."), move)
+
+    def delete_selected(self):
+        entry = self.selected_entry()
+        if not entry:
+            return
+        if not messagebox.askyesno(tr("Видалити", "Delete"), tr("Видалити «{}»?".format(entry["name"]), "Delete “{}”?".format(entry["name"])), parent=self.window):
+            return
+        remote = "/".join(filter(None, [self.current_path, entry["name"]])) + ("/" if entry["is_dir"] else "")
+        def delete():
+            response = requests.delete(self._url(remote), auth=self.auth, timeout=60)
+            response.raise_for_status()
+        self._remote_action(tr("Видаляємо...", "Deleting..."), delete)
+
     def upload(self):
         local_path = filedialog.askopenfilename(parent=self.window, title=tr("Оберіть файл для передавання", "Choose a file to upload"))
         if not local_path:
             return
         name = os.path.basename(local_path)
         remote_path = "/".join(filter(None, [self.current_path, name]))
-        try:
+        def put():
             with open(local_path, "rb") as file_obj:
-                response = requests.put(self._url(remote_path), data=file_obj, auth=self.auth, timeout=120)
+                response = requests.put(self._url(remote_path), data=file_obj, auth=self.auth, timeout=(15, 900))
             response.raise_for_status()
-            self.status_var.set(f"Передано: {name}")
-            self.refresh()
-        except Exception as exc:
-            messagebox.showerror("Network Shared", f"Не вдалося передати файл:\n{exc}", parent=self.window)
+        self._remote_action(tr("Передаємо файл...", "Uploading file..."), put)
 
     def close_window(self):
         self.window.destroy()
@@ -521,7 +594,7 @@ class RemoteFolderWindow:
     def download(self):
         entry = self.selected_entry()
         if not entry or entry["is_dir"]:
-            messagebox.showinfo("Network Shared", "Оберіть файл, а не папку.", parent=self.window)
+            messagebox.showinfo("Network Shared", tr("Оберіть файл, а не папку.", "Select a file, not a folder."), parent=self.window)
             return
         target = filedialog.asksaveasfilename(
             parent=self.window, initialfile=entry["name"],
@@ -530,16 +603,19 @@ class RemoteFolderWindow:
         if not target:
             return
         remote_path = "/".join(filter(None, [self.current_path, entry["name"]]))
-        try:
-            response = requests.get(self._url(remote_path), auth=self.auth, stream=True, timeout=120)
-            response.raise_for_status()
-            with open(target, "wb") as output:
-                for chunk in response.iter_content(1024 * 256):
-                    if chunk:
-                        output.write(chunk)
-            self.status_var.set(f"Збережено: {os.path.basename(target)}")
-        except Exception as exc:
-            messagebox.showerror("Network Shared", f"Не вдалося завантажити файл:\n{exc}", parent=self.window)
+        self.status_var.set(tr("Завантажуємо файл...", "Downloading file..."))
+        def worker():
+            try:
+                response = requests.get(self._url(remote_path), auth=self.auth, stream=True, timeout=(15, 900))
+                response.raise_for_status()
+                with open(target, "wb") as output:
+                    for chunk in response.iter_content(1024 * 1024):
+                        if chunk:
+                            output.write(chunk)
+                self.window.after(0, lambda: self.status_var.set("Збережено: " + os.path.basename(target)))
+            except Exception as exc:
+                self.window.after(0, lambda error=exc: messagebox.showerror("Network Shared", "Не вдалося завантажити файл:\n{}".format(error), parent=self.window))
+        threading.Thread(target=worker, daemon=True).start()
 
 
 class NetworkSharedApp:
