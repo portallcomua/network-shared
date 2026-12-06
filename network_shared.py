@@ -120,9 +120,9 @@ def ensure_firewall_rules():
         "$old=Get-NetFirewallRule -DisplayName 'Network Shared TCP' -ErrorAction SilentlyContinue;"
         "if($old){$old | Remove-NetFirewallRule};"
         "$udp=Get-NetFirewallRule -DisplayName 'Network Shared UDP' -ErrorAction SilentlyContinue;"
-        "if(-not $udp){New-NetFirewallRule -DisplayName 'Network Shared UDP' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 37020 -Profile Any | Out-Null};"
-        "New-NetFirewallRule -DisplayName 'Network Shared TCP' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8080-8110' -Profile Any | Out-Null;"
-        "New-NetFirewallRule -DisplayName 'Network Shared Phone' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8100-8110' -Profile Any -ErrorAction SilentlyContinue | Out-Null"
+        "if(-not $udp){New-NetFirewallRule -DisplayName 'Network Shared UDP' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 37020 -Profile Private,Domain | Out-Null};"
+        "New-NetFirewallRule -DisplayName 'Network Shared TCP' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8080-8110' -Profile Private,Domain | Out-Null;"
+        "New-NetFirewallRule -DisplayName 'Network Shared Phone' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8100-8110' -Profile Private,Domain -ErrorAction SilentlyContinue | Out-Null"
     )
     try:
         import base64
