@@ -134,15 +134,18 @@ def discover_lan_devices(timeout=3.5):
     if targets:
         with concurrent.futures.ThreadPoolExecutor(max_workers=64) as pool:
             futures = {pool.submit(_ping_host, ip): ip for ip in targets}
-            for future in concurrent.futures.as_completed(futures, timeout=max(1.0, timeout)):
-                ip = futures[future]
-                try:
-                    if future.result():
-                        found.setdefault(ip, {"ip": ip, "mac": "", "name": ip, "kind": "Мережевий пристрій"})
-                except Exception:
-                    continue
-                if time.monotonic() > deadline:
-                    break
+            try:
+                for future in concurrent.futures.as_completed(futures, timeout=max(1.0, timeout)):
+                    ip = futures[future]
+                    try:
+                        if future.result():
+                            found.setdefault(ip, {"ip": ip, "mac": "", "name": ip, "kind": "Мережевий пристрій"})
+                    except Exception:
+                        continue
+                    if time.monotonic() > deadline:
+                        break
+            except concurrent.futures.TimeoutError:
+                pass
 
     def resolve_name(ip):
         try:
