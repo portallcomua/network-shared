@@ -6,3 +6,4 @@ pystray>=0.19.5
 Pillow>=10.0
 psutil>=5.9
 qrcode[pil]>=7.4
+zeroconf>=0.131
