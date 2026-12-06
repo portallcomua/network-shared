@@ -1,19 +1,18 @@
-"""Password-protected, read-only phone browser limited to the selected share root."""
-import base64
-import hashlib
-import hmac
+"""One-time-token mobile file portal scoped to the selected shared folder."""
+import cgi
 import html
 import mimetypes
 import os
+import secrets
+import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit, parse_qs, parse_qsl, urlencode
 from app_language import tr
 
 
 def parse_byte_range(header, size):
-    """Parse one HTTP byte range. Return (start, end), or None if invalid."""
     size = max(0, int(size))
     if not header:
         return (0, size - 1)
@@ -39,9 +38,9 @@ def parse_byte_range(header, size):
 
 
 class PhonePortal:
-    def __init__(self, root, password, port_start=8100, port_end=8110):
+    def __init__(self, root, password=None, port_start=8100, port_end=8110):
         self.root = Path(root).resolve()
-        self.password = str(password)
+        self.token = secrets.token_urlsafe(24)
         self.port_start = int(port_start)
         self.port_end = int(port_end)
         self.server = None
@@ -54,53 +53,70 @@ class PhonePortal:
         portal = self
 
         class Handler(BaseHTTPRequestHandler):
-            server_version = "NetworkSharedPhone/1.0"
+            server_version = "NetworkSharedPhone/2.7"
 
             def log_message(self, *_args):
                 return
 
             def _authorized(self):
-                header = self.headers.get("Authorization", "")
-                if not header.startswith("Basic "):
-                    return False
-                try:
-                    raw = base64.b64decode(header[6:], validate=True).decode("utf-8")
-                    _user, supplied = raw.split(":", 1)
-                except Exception:
-                    return False
-                return hmac.compare_digest(supplied, portal.password)
+                cookies = {}
+                for part in (self.headers.get("Cookie") or "").split(";"):
+                    if "=" in part:
+                        key, value = part.strip().split("=", 1)
+                        cookies[key] = value
+                return secrets.compare_digest(cookies.get("ns_phone", ""), portal.token)
 
-            def _deny(self):
-                self.send_response(401)
-                self.send_header("WWW-Authenticate", 'Basic realm="Network Shared phone access", charset="UTF-8"')
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-
-            def do_GET(self):
+            def _bootstrap(self):
+                supplied = (parse_qs(urlsplit(self.path).query).get("t") or [""])[0]
+                if supplied and secrets.compare_digest(supplied, portal.token):
+                    self.send_response(303)
+                    self.send_header("Set-Cookie", "ns_phone={}; Path=/; HttpOnly; SameSite=Strict".format(portal.token))
+                    self.send_header("Location", "/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return True
                 if not self._authorized():
-                    self._deny()
-                    return
-                raw_path = unquote(urlsplit(self.path).path)
-                relative = raw_path.lstrip("/")
-                target = (portal.root / relative).resolve()
+                    self.send_error(403, "QR-посилання недійсне. Відскануйте QR-код ще раз.")
+                    return True
+                return False
+
+            def _target(self, relative):
+                target = (portal.root / unquote(relative or "").lstrip("/")).resolve()
                 try:
                     target.relative_to(portal.root)
                 except ValueError:
+                    return None
+                return target
+
+            def do_GET(self):
+                if self._bootstrap():
+                    return
+                relative = unquote(urlsplit(self.path).path).lstrip("/")
+                target = self._target(relative)
+                if target is None:
                     self.send_error(403)
-                    return
-                if not target.exists():
+                elif not target.exists():
                     self.send_error(404)
-                    return
-                if target.is_dir():
+                elif target.is_dir():
                     self._directory(target, relative)
                 elif target.is_file():
                     self._file(target)
 
+            def do_HEAD(self):
+                if self._bootstrap():
+                    return
+                target = self._target(urlsplit(self.path).path)
+                if target and target.is_file():
+                    self._file(target, head_only=True)
+                else:
+                    self.send_error(404)
+
             def _directory(self, folder, relative):
                 rows = []
-                if relative:
-                    parent = "/".join(relative.rstrip("/").split("/")[:-1])
-                    rows.append('<li><a href="/' + html.escape(parent, quote=True) + '/">⬅ ..</a></li>')
+                current = relative.rstrip("/")
+                if current:
+                    parent = "/".join(current.split("/")[:-1])
+                    rows.append("<li><a href='/" + quote(parent, safe="/") + "/'>⬅ ..</a></li>")
                 try:
                     entries = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold()))
                 except OSError:
@@ -109,49 +125,42 @@ class PhonePortal:
                 for item in entries:
                     if item.is_symlink():
                         continue
-                    name = html.escape(item.name)
-                    href = "/" + (relative.rstrip("/") + "/" if relative else "") + __import__("urllib.parse", fromlist=["quote"]).quote(item.name)
+                    rel = (current + "/" if current else "") + item.name
+                    href = "/" + quote(rel, safe="/")
                     if item.is_dir():
                         href += "/"
-                        label = "📁 " + name + "/"
+                        label = "📁 " + html.escape(item.name) + "/"
+                        action = ""
                     else:
-                        try:
-                            size = item.stat().st_size
-                        except OSError:
-                            size = 0
-                        label = "📄 " + name + " (" + str(size) + " bytes)"
-                    rows.append('<li><a href="' + html.escape(href, quote=True) + '">' + label + '</a></li>')
-                language = "uk" if tr("uk", "en") == "uk" else "en"
-                body = ("<!doctype html><html lang='" + language + "'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                        "<meta charset='utf-8'><title>Network Shared</title>"
-                        "<style>body{font:16px system-ui;margin:20px;background:#f5f7fa;color:#172033}"
-                        "main{max-width:760px;margin:auto;background:white;padding:18px;border-radius:14px}"
-                        "a{color:#1557a6;text-decoration:none;display:block;padding:9px;border-bottom:1px solid #eee}"
-                        "h2{font-size:20px;overflow-wrap:anywhere}</style><main><h2>Network Shared</h2>"
-                        "<p>" + tr("Захищений доступ лише до вибраної спільної папки.", "Secure access to the selected shared folder only.") + "</p><ul>" +
-                        "".join(rows) + "</ul></main></html>")
-                data = body.encode("utf-8")
+                        label = "📄 " + html.escape(item.name) + " (" + str(item.stat().st_size) + " bytes)"
+                        action = (" <form class='inline' method='post' action='/action'>"
+                                  "<input type='hidden' name='op' value='delete'>"
+                                  "<input type='hidden' name='path' value='" + html.escape(rel, quote=True) + "'>"
+                                  "<button>Видалити</button></form>")
+                    rows.append("<li><a href='" + html.escape(href, quote=True) + "'>" + label + "</a>" + action + "</li>")
+                escaped_current = html.escape(current, quote=True)
+                body = (
+                    "<!doctype html><html lang='uk'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<title>Network Shared</title><style>body{font:16px system-ui;margin:16px;background:#f3f5f8;color:#172033}"
+                    "main{max-width:760px;margin:auto;background:white;padding:18px;border-radius:14px}a{color:#1557a6;text-decoration:none}"
+                    "li{padding:8px;border-bottom:1px solid #eee;overflow-wrap:anywhere}.inline{display:inline}button{padding:8px;margin:3px}"
+                    "input{max-width:100%;padding:8px;margin:4px 0}section{border-top:1px solid #ddd;margin-top:16px;padding-top:10px}</style><main>"
+                    "<h2>Network Shared</h2><p>Спільна папка: /" + escaped_current + "</p><ul>" + "".join(rows) + "</ul>"
+                    "<section><h3>Завантажити файли з телефона</h3><form method='post' action='/upload' enctype='multipart/form-data'>"
+                    "<input type='hidden' name='folder' value='" + escaped_current + "'><input type='file' name='files' multiple required>"
+                    "<button>Завантажити</button></form></section>"
+                    "<section><h3>Створити папку</h3><form method='post' action='/action'><input type='hidden' name='op' value='mkdir'>"
+                    "<input type='hidden' name='path' value='" + escaped_current + "'><input name='name' placeholder='Назва папки' required><button>Створити</button></form></section>"
+                    "<section><h3>Перейменувати елемент</h3><form method='post' action='/action'><input type='hidden' name='op' value='rename'>"
+                    "<input type='hidden' name='path' value='" + escaped_current + "'><input name='old' placeholder='Поточна назва' required>"
+                    "<input name='name' placeholder='Нова назва' required><button>Перейменувати</button></form></section>"
+                    "</main></html>"
+                ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(data)
-
-            def do_HEAD(self):
-                if not self._authorized():
-                    self._deny()
-                    return
-                raw_path = unquote(urlsplit(self.path).path)
-                target = (portal.root / raw_path.lstrip("/")).resolve()
-                try:
-                    target.relative_to(portal.root)
-                except ValueError:
-                    self.send_error(403)
-                    return
-                if target.is_file():
-                    self._file(target, head_only=True)
-                else:
-                    self.send_error(404)
+                self.wfile.write(body)
 
             def _file(self, path, head_only=False):
                 try:
@@ -161,7 +170,7 @@ class PhonePortal:
                     byte_range = parse_byte_range(requested_range, size)
                     if byte_range is None:
                         self.send_response(416)
-                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Range", "bytes */{}".format(size))
                         self.send_header("Content-Length", "0")
                         self.end_headers()
                         return
@@ -173,16 +182,9 @@ class PhonePortal:
                     self.send_header("Accept-Ranges", "bytes")
                     self.send_header("Content-Length", str(length))
                     if partial:
-                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-                    disposition = "inline" if (
-                        content_type.startswith(("video/", "audio/", "image/"))
-                        or content_type == "application/pdf"
-                    ) else "attachment"
-                    self.send_header(
-                        "Content-Disposition",
-                        disposition + "; filename*=UTF-8''"
-                        + __import__("urllib.parse", fromlist=["quote"]).quote(path.name)
-                    )
+                        self.send_header("Content-Range", "bytes {}-{}/{}".format(start, end, size))
+                    disposition = "inline" if content_type.startswith(("video/", "audio/", "image/")) or content_type == "application/pdf" else "attachment"
+                    self.send_header("Content-Disposition", disposition + "; filename*=UTF-8''" + quote(path.name))
                     self.end_headers()
                     if head_only or length <= 0:
                         return
@@ -197,6 +199,86 @@ class PhonePortal:
                             remaining -= len(chunk)
                 except (OSError, BrokenPipeError):
                     return
+
+            def do_POST(self):
+                if not self._authorized():
+                    self.send_error(403)
+                    return
+                if urlsplit(self.path).path == "/upload":
+                    self._upload()
+                elif urlsplit(self.path).path == "/action":
+                    self._action()
+                else:
+                    self.send_error(404)
+
+            def _upload(self):
+                try:
+                    form = cgi.FieldStorage(fp=self.rfile, headers=self.headers,
+                        environ={"REQUEST_METHOD": "POST", "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+                                 "CONTENT_LENGTH": self.headers.get("Content-Length", "0")})
+                    folder_name = form.getfirst("folder", "")
+                    folder = self._target(folder_name)
+                    if folder is None or not folder.is_dir():
+                        raise ValueError("Invalid upload folder")
+                    fields = form["files"] if "files" in form else []
+                    if not isinstance(fields, list):
+                        fields = [fields]
+                    for field in fields:
+                        filename = os.path.basename(field.filename or "")
+                        if not filename:
+                            continue
+                        destination = (folder / filename).resolve()
+                        destination.relative_to(portal.root)
+                        with open(destination, "wb") as output:
+                            shutil.copyfileobj(field.file, output, length=1024 * 1024)
+                    self._redirect("/" + quote(folder_name, safe="/") + ("/" if folder_name else ""))
+                except Exception as exc:
+                    self.send_error(400, str(exc))
+
+            def _action(self):
+                length = min(int(self.headers.get("Content-Length", "0") or 0), 1024 * 1024)
+                data = {key: values[0] for key, values in parse_qs(self.rfile.read(length).decode("utf-8", "replace")).items()}
+                folder_name = data.get("path", "").strip("/")
+                folder = self._target(folder_name)
+                if folder is None or not folder.is_dir():
+                    self.send_error(400, "Invalid folder")
+                    return
+                try:
+                    op = data.get("op", "")
+                    if op == "mkdir":
+                        name = os.path.basename(data.get("name", "").strip())
+                        if not name or name in (".", ".."):
+                            raise ValueError("Invalid folder name")
+                        (folder / name).mkdir()
+                    elif op == "rename":
+                        old = os.path.basename(data.get("old", "").strip())
+                        new = os.path.basename(data.get("name", "").strip())
+                        if not old or not new or old in (".", "..") or new in (".", ".."):
+                            raise ValueError("Invalid name")
+                        source, destination = folder / old, folder / new
+                        source.resolve().relative_to(portal.root)
+                        destination.resolve().relative_to(portal.root)
+                        source.rename(destination)
+                    elif op == "delete":
+                        rel = data.get("path", "").strip("/")
+                        target = self._target(rel)
+                        if target is None or target == portal.root:
+                            raise ValueError("Invalid path")
+                        if target.is_dir():
+                            shutil.rmtree(target)
+                        else:
+                            target.unlink()
+                    else:
+                        raise ValueError("Unsupported operation")
+                    self._redirect("/" + quote(folder_name, safe="/") + ("/" if folder_name else ""))
+                except Exception as exc:
+                    self.send_error(400, str(exc))
+
+            def _redirect(self, location):
+                self.send_response(303)
+                self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
         last_error = None
         for port in range(self.port_start, self.port_end + 1):
