@@ -425,12 +425,77 @@ class RemoteFolderWindow:
             self.current_path = "/".join(filter(None, [self.current_path, entry["name"]]))
             self.refresh()
         elif entry:
-            self.download()
+            self.edit_selected()
 
     def go_up(self):
         if self.current_path:
             self.current_path = self.current_path.rsplit("/", 1)[0] if "/" in self.current_path else ""
             self.refresh()
+
+    def edit_selected(self):
+        entry = self.selected_entry()
+        if not entry or entry["is_dir"]:
+            return
+        import tempfile
+        import hashlib
+        from pathlib import Path
+        remote_path = "/".join(filter(None, [self.current_path, entry["name"]]))
+        edit_root = Path(tempfile.gettempdir()) / "NetworkSharedEdit"
+        edit_root.mkdir(parents=True, exist_ok=True)
+        local_path = edit_root / (self.peer["id"][:8] + "_" + entry["name"])
+        self.status_var.set(tr("Завантажуємо файл для редагування...", "Downloading file for editing..."))
+
+        def worker():
+            try:
+                response = requests.get(self._url(remote_path), auth=self.auth, stream=True, timeout=(15, 900))
+                response.raise_for_status()
+                with local_path.open("wb") as output:
+                    for chunk in response.iter_content(1024 * 1024):
+                        if chunk:
+                            output.write(chunk)
+                initial_mtime = local_path.stat().st_mtime_ns
+                initial_hash = hashlib.sha256(local_path.read_bytes()).hexdigest()
+                os.startfile(str(local_path)) if os.name == "nt" else None
+                self.window.after(0, lambda: self.status_var.set(
+                    tr("Файл відкрито. Збережіть його у програмі — зміни буде надіслано на інший ПК.",
+                       "File opened. Save it in its app and changes will be sent to the other PC.")
+                ))
+
+                def watch():
+                    last_mtime = initial_mtime
+                    last_hash = initial_hash
+                    unchanged = 0
+                    while unchanged < 1800:
+                        time.sleep(2)
+                        try:
+                            if not local_path.exists():
+                                break
+                            mtime = local_path.stat().st_mtime_ns
+                            if mtime != last_mtime:
+                                last_mtime = mtime
+                                digest = hashlib.sha256(local_path.read_bytes()).hexdigest()
+                                if digest != last_hash:
+                                    with local_path.open("rb") as stream:
+                                        result = requests.put(self._url(remote_path), data=stream,
+                                            auth=self.auth, timeout=(15, 900))
+                                    result.raise_for_status()
+                                    last_hash = digest
+                                    self.window.after(0, lambda: self.status_var.set(
+                                        tr("Зміни збережено на іншому ПК.", "Changes saved to the other PC.")
+                                    ))
+                                unchanged = 0
+                            else:
+                                unchanged += 1
+                        except Exception as exc:
+                            self.window.after(0, lambda error=exc: self.status_var.set(
+                                tr("Не вдалося синхронізувати змінений файл: ", "Could not sync edited file: ") + str(error)
+                            ))
+                            break
+                threading.Thread(target=watch, daemon=True).start()
+            except Exception as exc:
+                self.window.after(0, lambda error=exc: self.status_var.set("Помилка відкриття файлу: {}".format(error)))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _remote_action(self, label, operation, success=None):
         self.status_var.set(label)
