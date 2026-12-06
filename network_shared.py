@@ -75,23 +75,25 @@ def create_desktop_shortcut():
 
 
 def get_local_ip():
-    """Повертає адресу активного мережевого інтерфейсу без доступу до Інтернету."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    """Choose an active private LAN address, avoiding virtual/VPN routes."""
     try:
-        sock.connect(("192.0.2.1", 80))
-        return sock.getsockname()[0]
-    except OSError:
-        try:
-            for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-                ip = item[4][0]
-                if not ip.startswith("127."):
+        interfaces = _private_ipv4_interfaces()
+        if interfaces:
+            for ip, _network in interfaces:
+                if ip.startswith(("192.168.", "10.", "172.")):
                     return ip
-        except OSError:
-            pass
-        return "127.0.0.1"
-    finally:
-        sock.close()
-
+            return interfaces[0][0]
+    except Exception:
+        pass
+    try:
+        for item in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = item[4][0]
+            address = ipaddress.ip_address(ip)
+            if address.is_private and not address.is_loopback and not address.is_link_local:
+                return ip
+    except Exception:
+        pass
+    return "127.0.0.1"
 
 
 def ensure_firewall_rules():
@@ -118,8 +120,9 @@ def ensure_firewall_rules():
         "$old=Get-NetFirewallRule -DisplayName 'Network Shared TCP' -ErrorAction SilentlyContinue;"
         "if($old){$old | Remove-NetFirewallRule};"
         "$udp=Get-NetFirewallRule -DisplayName 'Network Shared UDP' -ErrorAction SilentlyContinue;"
-        "if(-not $udp){New-NetFirewallRule -DisplayName 'Network Shared UDP' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 37020 -Profile Private,Domain | Out-Null};"
-        "New-NetFirewallRule -DisplayName 'Network Shared TCP' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8080-8110' -Profile Private,Domain | Out-Null"
+        "if(-not $udp){New-NetFirewallRule -DisplayName 'Network Shared UDP' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 37020 -Profile Any | Out-Null};"
+        "New-NetFirewallRule -DisplayName 'Network Shared TCP' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8080-8110' -Profile Any | Out-Null;"
+        "New-NetFirewallRule -DisplayName 'Network Shared Phone' -Direction Inbound -Action Allow -Protocol TCP -LocalPort '8100-8110' -Profile Any -ErrorAction SilentlyContinue | Out-Null"
     )
     try:
         import base64
