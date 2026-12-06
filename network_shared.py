@@ -866,6 +866,7 @@ class NetworkSharedApp:
         )
         self.root.after(5000, self.sync_manager.start)
         self.root.after(500, self.register_device)
+        self.root.after(700, self.check_network_profile)
         self.root.after(600000, self._device_heartbeat)
         # Sharing starts automatically; licensing is checked independently.
         self.root.after(1200, self.start_server)
@@ -909,6 +910,17 @@ class NetworkSharedApp:
             text=tr("Обмін файлами та синхронізація між комп’ютерами в одній локальній мережі.", "File sharing and synchronization between computers on the same local network."),
             font=("Segoe UI", 9), fg="#555"
         ).pack(anchor="w", padx=20, pady=(0, 12))
+        self.network_warning_frame = tk.Frame(self.content, bd=1, relief="solid", padx=8, pady=6)
+        self.network_warning_var = tk.StringVar(value="")
+        tk.Label(self.network_warning_frame, textvariable=self.network_warning_var,
+                 fg="#9a5b00", wraplength=480, justify="left").pack(side="left", fill="x", expand=True)
+        self.network_fix_btn = tk.Button(
+            self.network_warning_frame, text=tr("Виправити доступ", "Fix access"),
+            command=self.fix_public_network_profile
+        )
+        self.network_fix_btn.pack(side="right", padx=4)
+        self.network_warning_frame.pack(fill="x", padx=16, pady=(0, 8))
+        self.network_warning_frame.pack_forget()
 
         share_box = tk.LabelFrame(self.content, text="  1. " + tr("Моя спільна папка", "My shared folder") + "  ", padx=12, pady=9)
         share_box.pack(fill="x", padx=16, pady=5)
@@ -1033,6 +1045,45 @@ class NetworkSharedApp:
             self.content, textvariable=self.status_var, anchor="w",
             fg="#555", wraplength=610, justify="left"
         ).pack(fill="x", padx=20, pady=(0, 12))
+
+    def check_network_profile(self):
+        if os.name != "nt":
+            return
+        try:
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command",
+                 "(Get-NetConnectionProfile | Where-Object {$_.IPv4Connectivity -ne 'Disconnected'} | Select-Object -ExpandProperty NetworkCategory) -join ','"],
+                capture_output=True, text=True, timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
+            categories = (result.stdout or "").strip().lower()
+            if "public" in categories:
+                self.network_warning_var.set(tr(
+                    "Мережа Windows має профіль «Загальнодоступна». Windows блокує вхідні з’єднання. Натисніть «Виправити доступ», щоб змінити профіль на «Приватна».",
+                    "Windows network is set to Public. Incoming connections are blocked. Select Fix access to change it to Private."
+                ))
+                self.network_warning_frame.pack(fill="x", padx=16, pady=(0, 8), before=self.network_warning_frame.master.winfo_children()[2])
+            else:
+                self.network_warning_frame.pack_forget()
+        except Exception:
+            return
+
+    def fix_public_network_profile(self):
+        if os.name != "nt":
+            return
+        script = "Get-NetConnectionProfile | Where-Object {$_.IPv4Connectivity -ne 'Disconnected' -and $_.NetworkCategory -eq 'Public'} | Set-NetConnectionProfile -NetworkCategory Private"
+        try:
+            import base64
+            encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+            command = "Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + encoded + "'"
+            subprocess.Popen(
+                ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", command],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
+            self.status_var.set(tr("Підтвердіть запит Windows. Перевіряємо профіль мережі...", "Approve the Windows prompt. Checking network profile..."))
+            self.root.after(3000, self.check_network_profile)
+        except Exception as exc:
+            messagebox.showerror("Network Shared", str(exc), parent=self.root)
 
     def change_language(self, choice):
         selected = "uk" if choice == "Українська" else "en"
