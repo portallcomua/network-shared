@@ -144,13 +144,43 @@ def discover_lan_devices(timeout=3.5):
                 if time.monotonic() > deadline:
                     break
 
-    for ip, item in found.items():
+    def resolve_name(ip):
         try:
-            item["name"] = socket.gethostbyaddr(ip)[0]
+            return ip, socket.gethostbyaddr(ip)[0]
         except Exception:
-            pass
+            return ip, ""
+
+    if found:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(32, max(4, len(found)))) as pool:
+            futures = {pool.submit(resolve_name, ip): ip for ip in found}
+            try:
+                for future in concurrent.futures.as_completed(futures, timeout=2.5):
+                    try:
+                        ip, name = future.result()
+                        if name:
+                            found[ip]["name"] = name
+                    except Exception:
+                        continue
+            except concurrent.futures.TimeoutError:
+                pass
+
+    oui = {
+        "F0:18:98": "Apple", "A8:66:7F": "Apple", "AC:BC:32": "Apple",
+        "3C:BD:D8": "Xiaomi", "64:CC:2E": "Xiaomi", "F8:A4:5F": "Xiaomi",
+        "00:1E:58": "Huawei", "00:9A:CD": "Huawei",
+        "3C:2C:99": "ASUS", "2C:56:DC": "ASUS",
+        "50:7B:9D": "Lenovo", "98:FA:9B": "Lenovo",
+        "14:EB:B6": "TP-Link", "50:C7:BF": "TP-Link",
+    }
+    for ip, item in found.items():
+        mac = str(item.get("mac") or "").upper().replace("-", ":")
+        vendor = oui.get(mac[:8], "")
         if item["name"].upper() == item["ip"]:
-            item["kind"] = "Телефон / TV / ПК або інший пристрій"
+            item["kind"] = vendor or "Мережевий пристрій"
+            item["display_name"] = vendor + " (" + ip + ")" if vendor else ip
+        else:
+            item["kind"] = item["name"]
+            item["display_name"] = item["name"]
     return sorted(found.values(), key=lambda x: tuple(int(p) for p in x["ip"].split(".")))
 
 
