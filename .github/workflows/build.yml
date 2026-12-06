@@ -74,3 +74,4 @@ jobs:
           files: |
             dist/Network-Shared-Setup.exe
             dist/Network-Shared-Portable.zip
+            dist/standalone/Network-Shared.exe
