@@ -58,7 +58,7 @@ def download_tree(remote_url, destination, auth=None, progress=None):
             headers={"Depth": "1"}, data=PROPFIND_BODY, auth=auth, timeout=60)
         response.raise_for_status()
         xml = ET.fromstring(response.content)
-        current_path = urlparse(_url(base, rel_dir)).path.rstrip("/")
+        current_path = unquote(urlparse(_url(base, rel_dir)).path).rstrip("/")
         for item in xml.findall(".//{DAV:}response"):
             href = item.findtext("{DAV:}href", "")
             path = unquote(urlparse(href).path).rstrip("/")

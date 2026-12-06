@@ -14,7 +14,7 @@ def mount_in_explorer(host, port, timeout=20):
     if not 1 <= port <= 65535:
         raise ValueError("Некоректний порт WebDAV.")
     subprocess.run(["sc.exe", "start", "WebClient"], capture_output=True, text=True, timeout=timeout)
-    unc = r"\\{}@{}\DavWWWRoot\".format(address, port)
+    unc = "\\\\{}@{}\\DavWWWRoot\\".format(address, port)
     result = subprocess.run(["net.exe", "use", "*", unc, "/persistent:no"],
                             capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:

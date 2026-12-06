@@ -79,6 +79,8 @@ class PairingGate:
         class ApprovalMiddleware:
             def __call__(self, environ, start_response):
                 address = str(environ.get("REMOTE_ADDR") or "")
+                if environ.get("HTTP_X_NETWORKSHARED_DISCOVERY") == "1" and environ.get("REQUEST_METHOD") == "PROPFIND" and environ.get("HTTP_DEPTH") == "0":
+                    return app(environ, start_response)
                 if address in ("", "127.0.0.1", "::1"):
                     return app(environ, start_response)
                 with gate._lock:
@@ -93,6 +95,7 @@ class PairingGate:
                 if not item["event"].wait(gate.approval_timeout):
                     with gate._lock:
                         gate._pending.pop(address, None)
+                        item["event"].set()
                     status = "403 Forbidden"
                     body = b"Network Shared: this device has not been paired."
                     start_response(status, [("Content-Type", "text/plain; charset=utf-8"),

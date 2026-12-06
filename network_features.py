@@ -199,7 +199,7 @@ def probe_network_shared_devices(devices, ports=range(8080, 8100), timeout=0.18)
                 with socket.create_connection((ip, int(port)), timeout=timeout):
                     response = requests.request(
                         "PROPFIND", "http://{}:{}/".format(ip, port),
-                        headers={"Depth": "0"},
+                        headers={"Depth": "0", "X-NetworkShared-Discovery": "1"},
                         data='<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
                         timeout=(timeout, 0.8), allow_redirects=False
                     )
