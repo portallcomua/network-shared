@@ -806,8 +806,8 @@ class NetworkSharedApp:
     def __init__(self, root):
         self.root = root
         self.root.title(f"Network Shared {APP_VERSION} — " + tr("Локальна мережа", "Local network"))
-        self.root.geometry("760x840")
-        self.root.minsize(650, 720)
+        self.root.geometry("680x560")
+        self.root.minsize(640, 500)
         self.root.resizable(True, True)
 
         icon_file = resource_path("icon.ico")
@@ -882,23 +882,35 @@ class NetworkSharedApp:
         self.tray.start()
 
     def _build_ui(self):
-        language_row = tk.Frame(self.root)
+        shell = tk.Frame(self.root)
+        shell.pack(fill="both", expand=True)
+        canvas = tk.Canvas(shell, highlightthickness=0)
+        scrollbar = tk.Scrollbar(shell, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        self.content = tk.Frame(canvas)
+        content_window = canvas.create_window((0, 0), window=self.content, anchor="nw")
+        self.content.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(content_window, width=event.width))
+        canvas.bind_all("<MouseWheel>", lambda event: canvas.yview_scroll(int(-event.delta / 120), "units"))
+        language_row = tk.Frame(self.content)
         language_row.pack(fill="x", padx=18, pady=(8, 0))
         tk.Label(language_row, text="Мова / Language:").pack(side="left")
         self.language_var = tk.StringVar(value="Українська" if self.language == "uk" else "English")
         language_menu = tk.OptionMenu(language_row, self.language_var, "Українська", "English", command=self.change_language)
         language_menu.pack(side="left", padx=6)
         tk.Label(
-            self.root, text="NETWORK SHARED",
+            self.content, text="NETWORK SHARED",
             font=("Segoe UI", 17, "bold"), fg="#1557a6"
         ).pack(anchor="w", padx=18, pady=(14, 0))
         tk.Label(
-            self.root,
+            self.content,
             text=tr("Обмін файлами та синхронізація між комп’ютерами в одній локальній мережі.", "File sharing and synchronization between computers on the same local network."),
             font=("Segoe UI", 9), fg="#555"
         ).pack(anchor="w", padx=20, pady=(0, 12))
 
-        share_box = tk.LabelFrame(self.root, text="  1. " + tr("Моя спільна папка", "My shared folder") + "  ", padx=12, pady=9)
+        share_box = tk.LabelFrame(self.content, text="  1. " + tr("Моя спільна папка", "My shared folder") + "  ", padx=12, pady=9)
         share_box.pack(fill="x", padx=16, pady=5)
         self.folder_var = tk.StringVar(value=self.shared_folder)
         folder_row = tk.Frame(share_box)
@@ -919,7 +931,7 @@ class NetworkSharedApp:
             fill="x", pady=(6, 0)
         )
 
-        peers_box = tk.LabelFrame(self.root, text="  2. " + tr("Комп'ютери у вашій мережі", "Computers on your network") + "  ", padx=12, pady=9)
+        peers_box = tk.LabelFrame(self.content, text="  2. " + tr("Комп'ютери у вашій мережі", "Computers on your network") + "  ", padx=12, pady=9)
         peers_box.pack(fill="both", expand=True, padx=16, pady=9)
         top = tk.Frame(peers_box)
         top.pack(fill="x", pady=(0, 6))
@@ -946,7 +958,7 @@ class NetworkSharedApp:
         tk.Button(peers_box, text=tr("Оновити пристрої", "Refresh devices"),
                   command=self.scan_other_devices).pack(anchor="e", pady=(4, 0))
 
-        security_box = tk.LabelFrame(self.root, text="  3. " + tr("Налаштування доступу", "Access settings") + "  ", padx=10, pady=7)
+        security_box = tk.LabelFrame(self.content, text="  3. " + tr("Налаштування доступу", "Access settings") + "  ", padx=10, pady=7)
         security_box.pack(fill="x", padx=16, pady=(0, 7))
         self.pc_auth_var = tk.BooleanVar(value=bool(load_settings().get("pc_auth_enabled", False)))
         tk.Checkbutton(security_box, text=tr("Вимагати пароль для підключення з іншого ПК", "Require a password for PC-to-PC connections"), variable=self.pc_auth_var, command=self.change_pc_auth).pack(anchor="w")
@@ -958,20 +970,20 @@ class NetworkSharedApp:
 
         self.autostart_var = tk.BooleanVar(value=is_autostart_enabled())
         tk.Checkbutton(
-            self.root,
+            self.content,
             text=tr("Запускати Network Shared разом із Windows", "Start Network Shared with Windows"),
             variable=self.autostart_var,
             command=self.set_autostart,
         ).pack(anchor="w", padx=20)
         self.auto_share_var = tk.BooleanVar(value=bool(load_settings().get("auto_share", False)))
         tk.Checkbutton(
-            self.root,
+            self.content,
             text=tr("Автоматично відкривати спільну папку під час запуску", "Automatically start sharing this folder"),
             variable=self.auto_share_var,
             command=self.set_auto_share,
         ).pack(anchor="w", padx=20)
 
-        self.offer_frame = tk.LabelFrame(self.root, text="  4. " + tr("Тариф FREE / PRO", "FREE / PRO plan") + "  ", padx=10, pady=6)
+        self.offer_frame = tk.LabelFrame(self.content, text="  4. " + tr("Тариф FREE / PRO", "FREE / PRO plan") + "  ", padx=10, pady=6)
         self.offer_frame.pack(fill="x", padx=16, pady=(3, 6))
         self.offer_info_var = tk.StringVar(
             value=tr("FREE: до 2 комп’ютерів. PRO: необмежена кількість комп’ютерів і довічне використання.", "FREE: up to 2 computers. PRO: unlimited computers and lifetime use.")
@@ -1003,7 +1015,7 @@ class NetworkSharedApp:
         tk.Entry(email_row, textvariable=self.pro_email_var, width=32).pack(side="left", padx=6, fill="x", expand=True)
         tk.Button(email_row, text=tr("Перевірити PRO", "Check PRO"), command=self.check_pro_status).pack(side="right")
 
-        self.ad_frame = tk.Frame(self.root, bd=1, relief="groove", padx=8, pady=5)
+        self.ad_frame = tk.Frame(self.content, bd=1, relief="groove", padx=8, pady=5)
         self.ad_image_label = tk.Label(self.ad_frame, cursor="hand2")
         self.ad_image_label.pack(fill="x")
         self.ad_label = tk.Label(self.ad_frame, text="", fg="#1557a6", cursor="hand2", font=("Segoe UI", 9, "underline"))
@@ -1011,14 +1023,14 @@ class NetworkSharedApp:
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
         self.ad_frame.pack_forget()
 
-        self.update_button = tk.Button(self.root, text=tr("Перевірити оновлення", "Check for updates"), command=self.check_updates, bg="#eeeeee")
+        self.update_button = tk.Button(self.content, text=tr("Перевірити оновлення", "Check for updates"), command=self.check_updates, bg="#eeeeee")
         self.update_button.pack(anchor="e", padx=18, pady=(0, 4))
 
         self.status_var = tk.StringVar(
             value=tr("Оберіть папку та натисніть «Відкрити доступ до папки».", "Choose a folder and click Start sharing.")
         )
         tk.Label(
-            self.root, textvariable=self.status_var, anchor="w",
+            self.content, textvariable=self.status_var, anchor="w",
             fg="#555", wraplength=610, justify="left"
         ).pack(fill="x", padx=20, pady=(0, 12))
 
