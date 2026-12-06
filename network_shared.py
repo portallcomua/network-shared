@@ -10,9 +10,10 @@ import subprocess
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 try:
-    from tkinterdnd2 import DND_FILES
+    from tkinterdnd2 import DND_FILES, TkinterDnD
 except Exception:
     DND_FILES = None
+    TkinterDnD = None
 from pairing_gate import PairingGate
 from transfer_tools import upload_tree
 from windows_explorer import mount_in_explorer
@@ -841,20 +842,32 @@ class RemoteFolderWindow:
 
     def download(self):
         entry = self.selected_entry()
-        if not entry or entry["is_dir"]:
-            messagebox.showinfo("Network Shared", tr("Оберіть файл, а не папку.", "Select a file, not a folder."), parent=self.window)
-            return
-        target = filedialog.asksaveasfilename(
-            parent=self.window, initialfile=entry["name"],
-            title=tr("Зберегти файл на цьому комп'ютері", "Save file on this computer")
-        )
-        if not target:
+        if not entry:
+            messagebox.showinfo("Network Shared", tr("Оберіть файл або папку.", "Select a file or folder."), parent=self.window)
             return
         remote_path = "/".join(filter(None, [self.current_path, entry["name"]]))
+        if entry["is_dir"]:
+            target = filedialog.askdirectory(parent=self.window, title=tr("Оберіть місце для збереження папки", "Choose where to save the folder"))
+            if not target:
+                return
+            destination = os.path.join(target, entry["name"])
+            def worker_folder():
+                try:
+                    count = download_tree(self._url(remote_path) + "/", destination, self.auth,
+                        progress=lambda item: self.window.after(0, lambda p=item: self.status_var.set("Завантажуємо: " + p)))
+                    self.window.after(0, lambda: self.status_var.set(tr("Папку завантажено. Файлів: ", "Folder downloaded. Files: ") + str(count)))
+                except Exception as exc:
+                    self.window.after(0, lambda error=exc: messagebox.showerror("Network Shared", str(error), parent=self.window))
+            threading.Thread(target=worker_folder, daemon=True).start()
+            return
+        target = filedialog.asksaveasfilename(parent=self.window, initialfile=entry["name"],
+            title=tr("Зберегти файл на цьому комп'ютері", "Save file on this computer"))
+        if not target:
+            return
         self.status_var.set(tr("Завантажуємо файл...", "Downloading file..."))
         def worker():
             try:
-                response = requests.get(self._url(remote_path), auth=self.auth, stream=True, timeout=(15, 900))
+                response = requests.get(self._url(remote_path), auth=self.auth, stream=True, timeout=(15, 1800))
                 response.raise_for_status()
                 with open(target, "wb") as output:
                     for chunk in response.iter_content(1024 * 1024):
@@ -1776,7 +1789,8 @@ class NetworkSharedApp:
                     probe.close()
 
                 self.server = wsgi.Server(
-                    (config["host"], config["port"]), WsgiDAVApp(config)
+                    (config["host"], config["port"]),
+                    self.pairing_gate.middleware(WsgiDAVApp(config))
                 )
                 self.http_port = port
                 break
@@ -1786,7 +1800,6 @@ class NetworkSharedApp:
                     f"{HTTP_PORT_DEFAULT}-{HTTP_PORT_MAX}. Остання помилка: {last_error}"
                 )
 
-            self.server = self.pairing_gate.middleware(self.server)
             self.server_thread = threading.Thread(target=self._run_server, daemon=True)
             self.server_thread.start()
             self.is_running = True
@@ -1920,7 +1933,7 @@ class NetworkSharedApp:
 
 if __name__ == "__main__":
     create_desktop_shortcut()
-    root = tk.Tk()
+    root = TkinterDnD.Tk() if TkinterDnD else tk.Tk()
     app = NetworkSharedApp(root)
     if "--background" in sys.argv:
         root.after(1200, root.withdraw)

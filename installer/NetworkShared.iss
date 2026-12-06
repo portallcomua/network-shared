@@ -4,7 +4,7 @@
 #define MyAppExeName "Network-Shared.exe"
 
 [Setup]
-AppId={{A6C8C9C4-8F7B-4F8A-8E9C-NSHARED280}}
+AppId={{A6C8C9C4-8F7B-4F8A-8E9C-28A280280280}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}

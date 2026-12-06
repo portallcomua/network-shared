@@ -147,6 +147,7 @@ class PhonePortal:
                     "li{padding:8px;border-bottom:1px solid #eee;overflow-wrap:anywhere}.inline{display:inline}button{padding:8px;margin:3px}"
                     "input{max-width:100%;padding:8px;margin:4px 0}section{border-top:1px solid #ddd;margin-top:16px;padding-top:10px}</style><main>"
                     "<h2>Network Shared</h2><p>Спільна папка: /" + escaped_current + "</p><ul>" + "".join(rows) + "</ul>"
+                    ("" if portal.read_only else (
                     "<section><h3>Завантажити файли з телефона</h3><form method='post' action='/upload' enctype='multipart/form-data'>"
                     "<input type='hidden' name='folder' value='" + escaped_current + "'><input type='file' name='files' multiple required>"
                     "<button>Завантажити</button></form></section>"
@@ -154,7 +155,7 @@ class PhonePortal:
                     "<input type='hidden' name='path' value='" + escaped_current + "'><input name='name' placeholder='Назва папки' required><button>Створити</button></form></section>"
                     "<section><h3>Перейменувати елемент</h3><form method='post' action='/action'><input type='hidden' name='op' value='rename'>"
                     "<input type='hidden' name='path' value='" + escaped_current + "'><input name='old' placeholder='Поточна назва' required>"
-                    "<input name='name' placeholder='Нова назва' required><button>Перейменувати</button></form></section>"
+                    "<input name='name' placeholder='Нова назва' required><button>Перейменувати</button></form></section>"))
                     "</main></html>"
                 ).encode("utf-8")
                 self.send_response(200)
