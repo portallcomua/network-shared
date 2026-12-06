@@ -223,13 +223,16 @@ def probe_network_shared_devices(devices, ports=range(8080, 8100), timeout=0.18)
         return found
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(48, len(devices))) as pool:
         futures = [pool.submit(probe, device) for device in devices]
-        for future in concurrent.futures.as_completed(futures, timeout=4.0):
-            try:
-                peer = future.result()
-                if peer:
-                    found.append(peer)
-            except Exception:
-                continue
+        try:
+            for future in concurrent.futures.as_completed(futures, timeout=4.0):
+                try:
+                    peer = future.result()
+                    if peer:
+                        found.append(peer)
+                except Exception:
+                    continue
+        except concurrent.futures.TimeoutError:
+            pass
     return found
 
 
