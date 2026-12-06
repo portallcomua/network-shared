@@ -546,8 +546,8 @@ class NetworkSharedApp:
     def __init__(self, root):
         self.root = root
         self.root.title(f"Network Shared {APP_VERSION} — " + tr("Локальна мережа", "Local network"))
-        self.root.geometry("680x560")
-        self.root.minsize(640, 500)
+        self.root.geometry("760x840")
+        self.root.minsize(650, 720)
         self.root.resizable(True, True)
 
         icon_file = resource_path("icon.ico")
