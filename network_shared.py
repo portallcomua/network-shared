@@ -330,6 +330,14 @@ class NetworkDiscovery:
     def _beacon(self):
         while not self.stop_event.is_set():
             self._broadcast()
+            # mDNS service records are refreshed by the resolver cache rather than
+            # repeated callbacks; keep those discovered peers alive while the browser runs.
+            now = time.time()
+            with self.lock:
+                mdns_ids = set(self.mdns_names.values())
+                for peer_id in mdns_ids:
+                    if peer_id in self.peers:
+                        self.peers[peer_id]["last_seen"] = now
             self._remove_stale()
             self.stop_event.wait(DISCOVERY_INTERVAL)
 
