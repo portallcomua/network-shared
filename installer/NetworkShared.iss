@@ -1,5 +1,5 @@
 #define MyAppName "Network Shared"
-#define MyAppVersion "2.8.0"
+#define MyAppVersion "2.8.1"
 #define MyAppPublisher "UAServer"
 #define MyAppExeName "Network-Shared.exe"
 

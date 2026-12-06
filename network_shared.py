@@ -33,7 +33,7 @@ from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
 
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.8.1"
 HTTP_PORT_DEFAULT = 8080
 HTTP_PORT_MAX = 8099
 DISCOVERY_PORT = 37020
@@ -969,6 +969,17 @@ class NetworkSharedApp:
         self.settings_tab = tk.Frame(self.notebook)
         self.notebook.add(self.main_tab, text=tr("Головна", "Home"))
         self.notebook.add(self.settings_tab, text=tr("Налаштування", "Settings"))
+        settings_shell = tk.Frame(self.settings_tab)
+        settings_shell.pack(fill="both", expand=True)
+        settings_canvas = tk.Canvas(settings_shell, highlightthickness=0)
+        settings_scrollbar = tk.Scrollbar(settings_shell, orient="vertical", command=settings_canvas.yview)
+        settings_canvas.configure(yscrollcommand=settings_scrollbar.set)
+        settings_scrollbar.pack(side="right", fill="y")
+        settings_canvas.pack(side="left", fill="both", expand=True)
+        self.settings_content = tk.Frame(settings_canvas)
+        settings_window = settings_canvas.create_window((0, 0), window=self.settings_content, anchor="nw")
+        self.settings_content.bind("<Configure>", lambda _event: settings_canvas.configure(scrollregion=settings_canvas.bbox("all")))
+        settings_canvas.bind("<Configure>", lambda event: settings_canvas.itemconfigure(settings_window, width=event.width))
         shell = tk.Frame(self.main_tab)
         shell.pack(fill="both", expand=True)
         canvas = tk.Canvas(shell, highlightthickness=0)
@@ -981,7 +992,7 @@ class NetworkSharedApp:
         self.content.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda event: canvas.itemconfigure(content_window, width=event.width))
         canvas.bind_all("<MouseWheel>", lambda event: canvas.yview_scroll(int(-event.delta / 120), "units"))
-        language_row = tk.Frame(self.content)
+        language_row = tk.Frame(self.settings_content)
         language_row.pack(fill="x", padx=18, pady=(8, 0))
         tk.Label(language_row, text="Мова / Language:").pack(side="left")
         self.language_var = tk.StringVar(value="Українська" if self.language == "uk" else "English")
@@ -1056,7 +1067,7 @@ class NetworkSharedApp:
         tk.Button(peers_box, text=tr("Оновити пристрої", "Refresh devices"),
                   command=self.scan_other_devices).pack(anchor="e", pady=(4, 0))
 
-        security_box = tk.LabelFrame(self.content, text="  3. " + tr("Налаштування доступу", "Access settings") + "  ", padx=10, pady=7)
+        security_box = tk.LabelFrame(self.settings_content, text="  3. " + tr("Налаштування доступу", "Access settings") + "  ", padx=10, pady=7)
         security_box.pack(fill="x", padx=16, pady=(0, 7))
         self.pc_auth_var = tk.BooleanVar(value=bool(load_settings().get("pc_auth_enabled", False)))
         tk.Checkbutton(security_box, text=tr("Вимагати пароль для підключення з іншого ПК", "Require a password for PC-to-PC connections"), variable=self.pc_auth_var, command=self.change_pc_auth).pack(anchor="w")
@@ -1068,20 +1079,20 @@ class NetworkSharedApp:
 
         self.autostart_var = tk.BooleanVar(value=is_autostart_enabled())
         tk.Checkbutton(
-            self.content,
+            self.settings_content,
             text=tr("Запускати Network Shared разом із Windows", "Start Network Shared with Windows"),
             variable=self.autostart_var,
             command=self.set_autostart,
         ).pack(anchor="w", padx=20)
         self.auto_share_var = tk.BooleanVar(value=bool(load_settings().get("auto_share", False)))
         tk.Checkbutton(
-            self.content,
+            self.settings_content,
             text=tr("Автоматично відкривати спільну папку під час запуску", "Automatically start sharing this folder"),
             variable=self.auto_share_var,
             command=self.set_auto_share,
         ).pack(anchor="w", padx=20)
 
-        self.offer_frame = tk.LabelFrame(self.content, text="  4. " + tr("Тариф FREE / PRO", "FREE / PRO plan") + "  ", padx=10, pady=6)
+        self.offer_frame = tk.LabelFrame(self.settings_content, text="  4. " + tr("Тариф FREE / PRO", "FREE / PRO plan") + "  ", padx=10, pady=6)
         self.offer_frame.pack(fill="x", padx=16, pady=(3, 6))
         self.offer_info_var = tk.StringVar(
             value=tr("FREE: до 2 комп’ютерів. PRO: необмежена кількість комп’ютерів і довічне використання.", "FREE: up to 2 computers. PRO: unlimited computers and lifetime use.")
@@ -1113,7 +1124,7 @@ class NetworkSharedApp:
         tk.Entry(email_row, textvariable=self.pro_email_var, width=32).pack(side="left", padx=6, fill="x", expand=True)
         tk.Button(email_row, text=tr("Перевірити PRO", "Check PRO"), command=self.check_pro_status).pack(side="right")
 
-        self.ad_frame = tk.Frame(self.content, bd=1, relief="groove", padx=8, pady=5)
+        self.ad_frame = tk.Frame(self.settings_content, bd=1, relief="groove", padx=8, pady=5)
         self.ad_image_label = tk.Label(self.ad_frame, cursor="hand2")
         self.ad_image_label.pack(fill="x")
         self.ad_label = tk.Label(self.ad_frame, text="", fg="#1557a6", cursor="hand2", font=("Segoe UI", 9, "underline"))
@@ -1121,7 +1132,7 @@ class NetworkSharedApp:
         self.ad_frame.pack(fill="x", padx=16, pady=(4, 8))
         self.ad_frame.pack_forget()
 
-        self.update_button = tk.Button(self.content, text=tr("Перевірити оновлення", "Check for updates"), command=self.check_updates, bg="#eeeeee")
+        self.update_button = tk.Button(self.settings_content, text=tr("Перевірити оновлення", "Check for updates"), command=self.check_updates, bg="#eeeeee")
         self.update_button.pack(anchor="e", padx=18, pady=(0, 4))
 
         self.status_var = tk.StringVar(
@@ -1135,34 +1146,25 @@ class NetworkSharedApp:
 
 
     def _build_settings_tab(self):
-        page = self.settings_tab
-        tk.Label(page, text=tr("Налаштування Network Shared", "Network Shared settings"),
-                 font=("Segoe UI", 16, "bold"), fg="#1557a6").pack(anchor="w", padx=22, pady=(18, 12))
-        access = tk.LabelFrame(page, text=tr("Безпека та доступ", "Security and access"), padx=14, pady=12)
-        access.pack(fill="x", padx=18, pady=8)
+        page = self.settings_content
+        children = page.winfo_children()
+        before = children[0] if children else None
+        heading = tk.Label(page, text=tr("Налаштування Network Shared", "Network Shared settings"),
+                 font=("Segoe UI", 16, "bold"), fg="#1557a6")
+        heading.pack(anchor="w", padx=22, pady=(18, 12), before=before)
+        access = tk.LabelFrame(page, text=tr("Безпека та довірені пристрої", "Security and trusted devices"), padx=14, pady=12)
+        access.pack(fill="x", padx=18, pady=8, before=before)
         tk.Checkbutton(access, text=tr("Тільки перегляд — заборонити зміну, завантаження та видалення файлів",
             "Read-only — prevent file changes, uploads and deletion"), variable=self.readonly_var,
             command=self.set_readonly).pack(anchor="w", pady=4)
-        tk.Label(access, text=tr("Нові комп’ютери повинні отримати ваше підтвердження перед доступом.",
-            "New computers must receive your approval before accessing this share."),
+        tk.Label(access, text=tr("Кожен новий комп’ютер має отримати ваше підтвердження. Дозвіл зберігається для його IP-адреси.",
+            "Every new computer requires your approval. Approval is remembered for its IP address."),
             wraplength=560, justify="left", fg="#555").pack(anchor="w", pady=(5, 8))
         self.trusted_list = tk.Listbox(access, height=5, font=("Segoe UI", 9))
         self.trusted_list.pack(fill="x", pady=4)
         self.refresh_trusted_list()
         tk.Button(access, text=tr("Відкликати доступ обраного пристрою", "Revoke selected device"),
             command=self.revoke_selected_device).pack(anchor="e")
-        app = tk.LabelFrame(page, text=tr("Програма", "Application"), padx=14, pady=12)
-        app.pack(fill="x", padx=18, pady=8)
-        tk.Checkbutton(app, text=tr("Запускати разом із Windows", "Start with Windows"),
-            variable=self.autostart_var, command=self.set_autostart).pack(anchor="w")
-        tk.Checkbutton(app, text=tr("Автоматично відкривати спільну папку", "Automatically share this folder"),
-            variable=self.auto_share_var, command=self.set_auto_share).pack(anchor="w")
-        language = tk.Frame(app)
-        language.pack(fill="x", pady=(8, 0))
-        tk.Label(language, text=tr("Мова інтерфейсу:", "Interface language:")).pack(side="left")
-        tk.OptionMenu(language, self.language_var, "Українська", "English", command=self.change_language).pack(side="left", padx=8)
-        tk.Button(page, text=tr("Перевірити оновлення", "Check for updates"),
-            command=self.check_updates).pack(anchor="e", padx=22, pady=12)
 
     def refresh_trusted_list(self):
         if not hasattr(self, "trusted_list"):

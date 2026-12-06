@@ -58,7 +58,7 @@ jobs:
       - name: Збереження готових файлів
         uses: actions/upload-artifact@v4
         with:
-          name: Network-Shared-Windows-2.8.0
+          name: Network-Shared-Windows-2.8.1
           path: |
             dist/Network-Shared-Setup.exe
             dist/Network-Shared-Portable.zip
@@ -68,8 +68,8 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.8.0
-          name: Network Shared 2.8.0
+          tag_name: v2.8.1
+          name: Network Shared 2.8.1
           generate_release_notes: true
           files: |
             dist/Network-Shared-Setup.exe

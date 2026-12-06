@@ -1,4 +1,4 @@
-# Network Shared 2.8.0
+# Network Shared 2.8.1
 
 Windows application for simple file sharing between PCs on the same private Wi-Fi/Ethernet network, with a separate protected browser for phones.
 
