@@ -238,13 +238,30 @@ class PhonePortal:
             def _action(self):
                 length = min(int(self.headers.get("Content-Length", "0") or 0), 1024 * 1024)
                 data = {key: values[0] for key, values in parse_qs(self.rfile.read(length).decode("utf-8", "replace")).items()}
+                op = data.get("op", "")
+                if op == "delete":
+                    rel = data.get("path", "").strip("/")
+                    target = self._target(rel)
+                    if target is None or target == portal.root:
+                        self.send_error(400, "Invalid path")
+                        return
+                    try:
+                        if target.is_dir():
+                            shutil.rmtree(target)
+                        else:
+                            target.unlink()
+                        parent = target.parent.relative_to(portal.root).as_posix()
+                        self._redirect("/" + quote(parent, safe="/") + ("/" if parent else ""))
+                    except Exception as exc:
+                        self.send_error(400, str(exc))
+                    return
+
                 folder_name = data.get("path", "").strip("/")
                 folder = self._target(folder_name)
                 if folder is None or not folder.is_dir():
                     self.send_error(400, "Invalid folder")
                     return
                 try:
-                    op = data.get("op", "")
                     if op == "mkdir":
                         name = os.path.basename(data.get("name", "").strip())
                         if not name or name in (".", ".."):
@@ -259,15 +276,6 @@ class PhonePortal:
                         source.resolve().relative_to(portal.root)
                         destination.resolve().relative_to(portal.root)
                         source.rename(destination)
-                    elif op == "delete":
-                        rel = data.get("path", "").strip("/")
-                        target = self._target(rel)
-                        if target is None or target == portal.root:
-                            raise ValueError("Invalid path")
-                        if target.is_dir():
-                            shutil.rmtree(target)
-                        else:
-                            target.unlink()
                     else:
                         raise ValueError("Unsupported operation")
                     self._redirect("/" + quote(folder_name, safe="/") + ("/" if folder_name else ""))
