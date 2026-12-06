@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 
 import requests
 from requests.auth import HTTPDigestAuth
-from network_features import TrayController, discover_lan_devices, enable_autostart, is_autostart_enabled, fetch_project_ad, fetch_project_offer, fetch_project_license_status, create_privat_payment_request, register_network_device, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
+from network_features import TrayController, discover_lan_devices, probe_network_shared_devices, enable_autostart, is_autostart_enabled, fetch_project_ad, fetch_project_offer, fetch_project_license_status, create_privat_payment_request, register_network_device, open_ad, sync_webdav_folder, load_share_password, save_share_password, _private_ipv4_interfaces
 from app_language import get_language, set_language, load_settings, save_setting, tr
 from device_identity import get_stable_device_id, get_stable_group_id
 from phone_portal import PhonePortal
@@ -1214,16 +1214,24 @@ class NetworkSharedApp:
     def scan_other_devices(self):
         def worker():
             try:
-                devices = discover_lan_devices(timeout=3.5)
-                self.root.after(0, lambda d=devices: self.render_other_devices(d))
+                devices = discover_lan_devices(timeout=2.0)
+                tcp_peers = probe_network_shared_devices(devices)
+                self.root.after(0, lambda d=devices, p=tcp_peers: self.render_other_devices(d, p))
             except Exception as exc:
                 self.root.after(0, lambda e=exc: self.status_var.set(f"Пошук пристроїв: {e}"))
         threading.Thread(target=worker, daemon=True).start()
         self.status_var.set("Скануємо локальну підмережу. Це може тривати кілька секунд...")
         self.root.after(20000, self.scan_other_devices)
 
-    def render_other_devices(self, devices):
+    def render_other_devices(self, devices, tcp_peers=None):
         self.other_devices = devices
+        # Add WebDAV servers found by TCP probing as fallback peers when UDP/mDNS is blocked.
+        for peer in (tcp_peers or []):
+            with self.discovery.lock:
+                existing = any(item.get("ip") == peer["ip"] and item.get("port") == peer["port"]
+                               for item in self.discovery.peers.values())
+                if not existing:
+                    self.discovery.peers[peer["id"]] = peer
         if hasattr(self, "other_devices_list"):
             self.other_devices_list.delete(0, tk.END)
             for device in devices:
