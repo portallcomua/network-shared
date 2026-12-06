@@ -1,4 +1,4 @@
-# Network Shared 2.6.0 (development)
+# Network Shared 2.8.0
 
 Windows application for simple file sharing between PCs on the same private Wi-Fi/Ethernet network, with a separate protected browser for phones.
 
@@ -8,7 +8,7 @@ Windows application for simple file sharing between PCs on the same private Wi-F
 - Automatic UDP discovery of other running Network Shared PCs using a persistent device identity, including devices that have not opened a shared folder yet. The list clearly distinguishes online devices from devices currently sharing a folder; only active shares can be opened.
 - PC-to-PC password is optional. It can be enabled in Access settings; when disabled, WebDAV sharing uses anonymous access on the trusted private LAN.
 - Phone/Smart TV access is a separate, password-protected, read-only browser. It is restricted to the selected shared folder and does not expose the rest of the PC. Video and audio files support browser playback and seeking through HTTP range requests; the phone password is stored using Windows DPAPI.
-- Remote file manager supports browsing, downloading and uploading files between PCs.
+- Remote file manager supports browsing, recursive folder upload/download and drag-and-drop from Windows Explorer. It can mount a share in Windows Explorer through the built-in WebClient service on trusted LANs when Digest authentication is disabled.
 - Manual synchronization and saved background two-way sync profiles. Each local sync profile uses its own named folder on the remote PC. Profiles continue working after the remote file window is closed and resume automatically when the app starts and the peer becomes available. Sync runs every 60 seconds while the app is running. Deletions are intentionally not propagated; overwritten versions are retained in `.NetworkShared-Versions`. This is scheduled background sync, not instantaneous real-time mirroring.
 - Ukrainian/English selection, automatically detected from Windows UI language on first launch. The choice is saved and applies after restart.
 - Windows tray mode and optional autostart. The background sync engine keeps running while the app is minimized to the tray.
@@ -44,4 +44,4 @@ The app checks PRO by purchaser email or licensed domain and registers its stabl
 
 ## Build
 
-GitHub Actions validates Python syntax, runs the discovery, sync, phone portal, and Pay Box integration tests, and builds `Network-Shared.exe` plus `Network-Shared-Windows.zip` on pushes to `main` and `feature/**`. Pushes to `main` publish both assets in a GitHub Release used by the in-app updater.
+GitHub Actions validates Python syntax, runs automated tests, builds the Windows onedir application, compiles the Inno Setup installer, and publishes `Network-Shared-Setup.exe` plus a portable ZIP on pushes to `main`. First-time LAN clients must be approved on the host PC.

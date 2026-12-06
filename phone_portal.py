@@ -38,8 +38,9 @@ def parse_byte_range(header, size):
 
 
 class PhonePortal:
-    def __init__(self, root, password=None, port_start=8100, port_end=8110):
+    def __init__(self, root, password=None, port_start=8100, port_end=8110, read_only=False):
         self.root = Path(root).resolve()
+        self.read_only = bool(read_only)
         self.token = secrets.token_urlsafe(24)
         self.port_start = int(port_start)
         self.port_end = int(port_end)
@@ -133,7 +134,7 @@ class PhonePortal:
                         action = ""
                     else:
                         label = "📄 " + html.escape(item.name) + " (" + str(item.stat().st_size) + " bytes)"
-                        action = (" <form class='inline' method='post' action='/action'>"
+                        action = "" if portal.read_only else (" <form class='inline' method='post' action='/action'>"
                                   "<input type='hidden' name='op' value='delete'>"
                                   "<input type='hidden' name='path' value='" + html.escape(rel, quote=True) + "'>"
                                   "<button>Видалити</button></form>")
@@ -201,6 +202,9 @@ class PhonePortal:
                     return
 
             def do_POST(self):
+                if portal.read_only:
+                    self.send_error(403, "Read-only mode is enabled")
+                    return
                 if not self._authorized():
                     self.send_error(403)
                     return

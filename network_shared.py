@@ -8,7 +8,14 @@ import ipaddress
 import threading
 import subprocess
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog
+from tkinter import filedialog, messagebox, simpledialog, ttk
+try:
+    from tkinterdnd2 import DND_FILES
+except Exception:
+    DND_FILES = None
+from pairing_gate import PairingGate
+from transfer_tools import upload_tree
+from windows_explorer import mount_in_explorer
 from urllib.parse import quote, unquote, urlparse
 from xml.etree import ElementTree as ET
 
@@ -25,7 +32,7 @@ from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
 
-APP_VERSION = "2.7.0"
+APP_VERSION = "2.8.0"
 HTTP_PORT_DEFAULT = 8080
 HTTP_PORT_MAX = 8099
 DISCOVERY_PORT = 37020
@@ -441,6 +448,12 @@ class RemoteFolderWindow:
         )
         self.listbox.pack(fill="both", expand=True, padx=12, pady=5)
         self.listbox.bind("<Double-Button-1>", self.open_selected)
+        if DND_FILES:
+            try:
+                self.listbox.drop_target_register(DND_FILES)
+                self.listbox.dnd_bind("<<Drop>>", self.drop_upload)
+            except Exception:
+                pass
 
         buttons = tk.Frame(self.window)
         buttons.pack(fill="x", padx=12, pady=8)
@@ -454,6 +467,8 @@ class RemoteFolderWindow:
             (tr("Перейменувати", "Rename"), self.rename_selected),
             (tr("Видалити", "Delete"), self.delete_selected),
             (tr("Синхронізувати", "Sync folder"), self.sync_folder),
+            (tr("Передати папку", "Upload folder"), self.upload_folder),
+            (tr("Відкрити у Провіднику", "Open in Explorer"), self.mount_explorer),
         ]
         for index, (label, command) in enumerate(actions):
             button = tk.Button(buttons, text=label, command=command)
@@ -688,15 +703,56 @@ class RemoteFolderWindow:
 
     def upload(self):
         local_path = filedialog.askopenfilename(parent=self.window, title=tr("Оберіть файл для передавання", "Choose a file to upload"))
-        if not local_path:
+        if local_path:
+            self.upload_paths([local_path])
+
+    def upload_folder(self):
+        folder = filedialog.askdirectory(parent=self.window, title=tr("Оберіть папку для передавання", "Choose a folder to upload"))
+        if folder:
+            self.upload_paths([folder])
+
+    def drop_upload(self, event):
+        try:
+            paths = [p for p in self.window.tk.splitlist(event.data) if os.path.exists(p)]
+            if paths:
+                self.upload_paths(paths)
+        except Exception as exc:
+            self.status_var.set("Drag & Drop: " + str(exc))
+        return "copy"
+
+    def upload_paths(self, paths):
+        def worker():
+            try:
+                count = 0
+                for path in paths:
+                    if os.path.isdir(path):
+                        count += upload_tree(path, self._url(), self.auth,
+                            remote_subfolder=os.path.basename(os.path.normpath(path)),
+                            progress=lambda item: self.window.after(0, lambda p=item: self.status_var.set("Передаємо: " + p)))
+                    elif os.path.isfile(path):
+                        remote = "/".join(filter(None, [self.current_path, os.path.basename(path)]))
+                        with open(path, "rb") as stream:
+                            response = requests.put(self._url(remote), data=stream, auth=self.auth, timeout=(20, 1800))
+                        response.raise_for_status()
+                        count += 1
+                self.window.after(0, lambda: self.status_var.set(tr("Передано елементів: ", "Uploaded items: ") + str(count)))
+                self.window.after(0, self.refresh)
+            except Exception as exc:
+                self.window.after(0, lambda error=exc: self.status_var.set("Помилка передавання: " + str(error)))
+        self.status_var.set(tr("Передавання файлів і папок...", "Uploading files and folders..."))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def mount_explorer(self):
+        if self.auth:
+            messagebox.showwarning(tr("Підключення Windows", "Windows connection"),
+                tr("Провідник Windows не підтримує поточний Digest-захист WebDAV безпечним способом. Вимкніть пароль лише в довіреній приватній мережі або використовуйте файловий менеджер програми.",
+                   "Windows WebDAV redirector cannot safely use this Digest-protected share. Disable the password only on a trusted private LAN, or use the app's file manager."), parent=self.window)
             return
-        name = os.path.basename(local_path)
-        remote_path = "/".join(filter(None, [self.current_path, name]))
-        def put():
-            with open(local_path, "rb") as file_obj:
-                response = requests.put(self._url(remote_path), data=file_obj, auth=self.auth, timeout=(15, 900))
-            response.raise_for_status()
-        self._remote_action(tr("Передаємо файл...", "Uploading file..."), put)
+        try:
+            result = mount_in_explorer(self.peer["ip"], self.peer["port"])
+            messagebox.showinfo(tr("Провідник Windows", "Windows Explorer"), result, parent=self.window)
+        except Exception as exc:
+            messagebox.showerror(tr("Провідник Windows", "Windows Explorer"), str(exc), parent=self.window)
 
     def close_window(self):
         self.window.destroy()
@@ -843,6 +899,8 @@ class NetworkSharedApp:
         self._registration_lock = threading.Lock()
         self._pending_start_server = False
         self._device_limit_warning_shown = False
+        self.pairing_gate = PairingGate()
+        self.readonly_var = tk.BooleanVar(value=bool(load_settings().get("read_only", False)))
         self.tray = TrayController(
             lambda: self.root.after(0, self.show_window),
             lambda: self.root.after(0, self.toggle_server),
@@ -880,6 +938,7 @@ class NetworkSharedApp:
         self.root.after(1200, self.start_server)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(1000, self.refresh_peers)
+        self.root.after(500, self.poll_pairing_requests)
         self.root.after(1800, self.scan_other_devices)
         self.root.after(2200, self.load_ad_banner)
         self.root.after(2600, self.load_project_offer)
@@ -891,7 +950,13 @@ class NetworkSharedApp:
         self.tray.start()
 
     def _build_ui(self):
-        shell = tk.Frame(self.root)
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill="both", expand=True)
+        self.main_tab = tk.Frame(self.notebook)
+        self.settings_tab = tk.Frame(self.notebook)
+        self.notebook.add(self.main_tab, text=tr("Головна", "Home"))
+        self.notebook.add(self.settings_tab, text=tr("Налаштування", "Settings"))
+        shell = tk.Frame(self.main_tab)
         shell.pack(fill="both", expand=True)
         canvas = tk.Canvas(shell, highlightthickness=0)
         scrollbar = tk.Scrollbar(shell, orient="vertical", command=canvas.yview)
@@ -1053,6 +1118,81 @@ class NetworkSharedApp:
             self.content, textvariable=self.status_var, anchor="w",
             fg="#555", wraplength=610, justify="left"
         ).pack(fill="x", padx=20, pady=(0, 12))
+        self._build_settings_tab()
+
+
+    def _build_settings_tab(self):
+        page = self.settings_tab
+        tk.Label(page, text=tr("Налаштування Network Shared", "Network Shared settings"),
+                 font=("Segoe UI", 16, "bold"), fg="#1557a6").pack(anchor="w", padx=22, pady=(18, 12))
+        access = tk.LabelFrame(page, text=tr("Безпека та доступ", "Security and access"), padx=14, pady=12)
+        access.pack(fill="x", padx=18, pady=8)
+        tk.Checkbutton(access, text=tr("Тільки перегляд — заборонити зміну, завантаження та видалення файлів",
+            "Read-only — prevent file changes, uploads and deletion"), variable=self.readonly_var,
+            command=self.set_readonly).pack(anchor="w", pady=4)
+        tk.Label(access, text=tr("Нові комп’ютери повинні отримати ваше підтвердження перед доступом.",
+            "New computers must receive your approval before accessing this share."),
+            wraplength=560, justify="left", fg="#555").pack(anchor="w", pady=(5, 8))
+        self.trusted_list = tk.Listbox(access, height=5, font=("Segoe UI", 9))
+        self.trusted_list.pack(fill="x", pady=4)
+        self.refresh_trusted_list()
+        tk.Button(access, text=tr("Відкликати доступ обраного пристрою", "Revoke selected device"),
+            command=self.revoke_selected_device).pack(anchor="e")
+        app = tk.LabelFrame(page, text=tr("Програма", "Application"), padx=14, pady=12)
+        app.pack(fill="x", padx=18, pady=8)
+        tk.Checkbutton(app, text=tr("Запускати разом із Windows", "Start with Windows"),
+            variable=self.autostart_var, command=self.set_autostart).pack(anchor="w")
+        tk.Checkbutton(app, text=tr("Автоматично відкривати спільну папку", "Automatically share this folder"),
+            variable=self.auto_share_var, command=self.set_auto_share).pack(anchor="w")
+        language = tk.Frame(app)
+        language.pack(fill="x", pady=(8, 0))
+        tk.Label(language, text=tr("Мова інтерфейсу:", "Interface language:")).pack(side="left")
+        tk.OptionMenu(language, self.language_var, "Українська", "English", command=self.change_language).pack(side="left", padx=8)
+        tk.Button(page, text=tr("Перевірити оновлення", "Check for updates"),
+            command=self.check_updates).pack(anchor="e", padx=22, pady=12)
+
+    def refresh_trusted_list(self):
+        if not hasattr(self, "trusted_list"):
+            return
+        self.trusted_list.delete(0, tk.END)
+        for address in self.pairing_gate.trusted_addresses():
+            self.trusted_list.insert(tk.END, address)
+
+    def revoke_selected_device(self):
+        selection = self.trusted_list.curselection() if hasattr(self, "trusted_list") else ()
+        if not selection:
+            return
+        self.pairing_gate.revoke(self.trusted_list.get(selection[0]))
+        self.refresh_trusted_list()
+
+    def poll_pairing_requests(self):
+        request = self.pairing_gate.next_request()
+        if request:
+            address = request["address"]
+            approved = messagebox.askyesno(
+                tr("Новий пристрій — підтвердження доступу", "New device — approve access"),
+                tr(f"Комп’ютер або пристрій {address} хоче отримати доступ до спільної папки. Дозволити цей пристрій?",
+                   f"Device {address} wants to access your shared folder. Allow this device?"),
+                parent=self.root)
+            self.pairing_gate.approve(address, approved)
+            self.refresh_trusted_list()
+        self.root.after(500, self.poll_pairing_requests)
+
+    def set_readonly(self):
+        save_setting("read_only", bool(self.readonly_var.get()))
+        was_running = self.is_running
+        if was_running:
+            self.stop_server()
+            self.root.after(700, self.start_server)
+        if self.phone_portal:
+            try:
+                self.phone_portal.stop()
+            except Exception:
+                pass
+            self.phone_portal = None
+            if self.share_password:
+                self.root.after(1000, self.start_phone_portal)
+        self.status_var.set(tr("Режим доступу оновлено.", "Access mode updated."))
 
     def check_network_profile(self):
         if os.name != "nt":
@@ -1217,7 +1357,7 @@ class NetworkSharedApp:
     def start_phone_portal(self, show_qr=False):
         try:
             if not self.phone_portal:
-                self.phone_portal = PhonePortal(self.shared_folder)
+                self.phone_portal = PhonePortal(self.shared_folder, read_only=bool(self.readonly_var.get()))
                 self.phone_portal.start()
             url = "http://{}:{}/?t={}".format(
                 get_local_ip(), self.phone_portal.port, self.phone_portal.token
@@ -1608,7 +1748,7 @@ class NetworkSharedApp:
                 config = {
                     "host": "0.0.0.0",
                     "port": port,
-                    "provider_mapping": {"/": self.shared_folder},
+                    "provider_mapping": {"/": {"root": self.shared_folder, "readonly": bool(self.readonly_var.get())}},
                     "http_authenticator": {
                         "accept_basic": False,
                         "accept_digest": bool(self.pc_auth_var.get()),
@@ -1646,6 +1786,7 @@ class NetworkSharedApp:
                     f"{HTTP_PORT_DEFAULT}-{HTTP_PORT_MAX}. Остання помилка: {last_error}"
                 )
 
+            self.server = self.pairing_gate.middleware(self.server)
             self.server_thread = threading.Thread(target=self._run_server, daemon=True)
             self.server_thread.start()
             self.is_running = True
