@@ -611,6 +611,7 @@ class NetworkSharedApp:
         self.root.after(1200, self.start_server)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(1000, self.refresh_peers)
+        self.root.after(1800, self.scan_other_devices)
         self.root.after(2200, self.load_ad_banner)
         self.root.after(2600, self.load_project_offer)
         self.root.after(3200, self.check_updates)
@@ -677,6 +678,13 @@ class NetworkSharedApp:
             command=self.connect_selected, height=2
         )
         self.connect_btn.pack(fill="x", pady=(8, 0))
+
+        tk.Label(peers_box, text=tr("Інші пристрої в мережі (телефони, ТВ, ПК)", "Other devices on the network (phones, TVs, PCs)"),
+                 anchor="w", font=("Segoe UI", 9, "bold")).pack(fill="x", pady=(10, 3))
+        self.other_devices_list = tk.Listbox(peers_box, font=("Segoe UI", 9), height=4, activestyle="dotbox")
+        self.other_devices_list.pack(fill="x")
+        tk.Button(peers_box, text=tr("Оновити пристрої", "Refresh devices"),
+                  command=self.scan_other_devices).pack(anchor="e", pady=(4, 0))
 
         security_box = tk.LabelFrame(self.root, text="  3. " + tr("Налаштування доступу", "Access settings") + "  ", padx=10, pady=7)
         security_box.pack(fill="x", padx=16, pady=(0, 7))
@@ -952,11 +960,16 @@ class NetworkSharedApp:
                 self.root.after(0, lambda e=exc: self.status_var.set(f"Пошук пристроїв: {e}"))
         threading.Thread(target=worker, daemon=True).start()
         self.status_var.set("Скануємо локальну підмережу. Це може тривати кілька секунд...")
-        self.root.after(30000, self.scan_other_devices)
+        self.root.after(20000, self.scan_other_devices)
 
     def render_other_devices(self, devices):
         self.other_devices = devices
-        self.status_var.set(f"Сканування завершено. LAN-пристроїв: {len(devices)}. Для обміну файлами використовуйте лише Network Shared ПК у верхньому списку.")
+        if hasattr(self, "other_devices_list"):
+            self.other_devices_list.delete(0, tk.END)
+            for device in devices:
+                label = device.get("display_name") or device.get("name") or device.get("ip")
+                self.other_devices_list.insert(tk.END, "{}  ({})".format(label, device.get("ip", "")))
+        self.status_var.set("Сканування завершено. Інших пристроїв у мережі: {}.".format(len(devices)))
 
     def open_other_device(self):
         messagebox.showinfo("Network Shared", "Підключення доступне лише до комп’ютерів Network Shared у верхньому списку. Роутери та інші LAN-пристрої не відкриваються як комп’ютери.")
