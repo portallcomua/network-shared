@@ -270,7 +270,7 @@ class NetworkDiscovery:
                     "share": self.share_name or "",
                     "version": APP_VERSION,
                 }
-                properties = {key: str(value).encode("utf-8") for key, value in properties.items()}
+                properties = {key.encode("utf-8"): str(value).encode("utf-8") for key, value in properties.items()}
                 info = ServiceInfo(
                     "_networkshared._tcp.local.",
                     "NetworkShared-{}._networkshared._tcp.local.".format(self.device_id[:8]),
