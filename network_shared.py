@@ -25,7 +25,7 @@ from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
 
 
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 HTTP_PORT_DEFAULT = 8080
 HTTP_PORT_MAX = 8099
 DISCOVERY_PORT = 37020
@@ -543,8 +543,8 @@ class NetworkSharedApp:
     def __init__(self, root):
         self.root = root
         self.root.title(f"Network Shared {APP_VERSION} — " + tr("Локальна мережа", "Local network"))
-        self.root.geometry("760x840")
-        self.root.minsize(650, 720)
+        self.root.geometry("680x560")
+        self.root.minsize(640, 500)
         self.root.resizable(True, True)
 
         icon_file = resource_path("icon.ico")
@@ -578,7 +578,11 @@ class NetworkSharedApp:
             lambda: self.root.after(0, self.exit_app),
             lambda: self.root.after(0, self.open_pro_checkout),
         )
-        default_shared_folder = os.path.join(application_dir(), "SharedDisk")
+        documents = os.path.join(os.path.expanduser("~"), "Documents")
+        desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+        default_shared_folder = os.path.join(
+            documents if os.path.isdir(documents) else desktop, "Network Shared"
+        )
         saved_shared_folder = str(load_settings().get("shared_folder") or "").strip()
         self.shared_folder = (
             os.path.abspath(saved_shared_folder)
@@ -598,10 +602,10 @@ class NetworkSharedApp:
             on_status=self._background_sync_status,
         )
         self.root.after(5000, self.sync_manager.start)
-        self.root.after(4000, self.register_device)
+        self.root.after(500, self.register_device)
         self.root.after(600000, self._device_heartbeat)
-        if bool(load_settings().get("auto_share", False)):
-            self.root.after(6500, self._start_auto_share_if_enabled)
+        # Sharing starts automatically; licensing is checked independently.
+        self.root.after(1200, self.start_server)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(1000, self.refresh_peers)
         self.root.after(2200, self.load_ad_banner)
@@ -1202,11 +1206,7 @@ class NetworkSharedApp:
             self.start_server()
 
     def start_server(self):
-        if not self.device_registration_checked:
-            self._pending_start_server = True
-            self.register_device()
-            self.status_var.set(tr("Перевіряємо реєстрацію пристрою...", "Checking device registration..."))
-            return
+        # Local LAN sharing must not wait for remote licensing checks.
         if self.device_limit_blocked and not self.is_pro:
             messagebox.showwarning(
                 "Network Shared PRO",
@@ -1311,7 +1311,7 @@ class NetworkSharedApp:
         self.server_status.set("Спільний доступ зупинено.")
         messagebox.showerror(
             "Network Shared — Помилка",
-            f"Не вдалося запустити сервер на порту {HTTP_PORT}.\n"
+            f"Не вдалося запустити сервер на порту {getattr(self, 'http_port', HTTP_PORT_DEFAULT)}.\n"
             f"Можливо, порт уже зайнятий. Деталі: {error}"
         )
 
@@ -1367,10 +1367,6 @@ class NetworkSharedApp:
         self.root.after(1000, self.refresh_peers)
 
     def connect_selected(self, _event=None):
-        if not self.device_registration_checked:
-            self.register_device()
-            self.status_var.set(tr("Перевіряємо реєстрацію пристрою...", "Checking device registration..."))
-            return
         if self.device_limit_blocked and not self.is_pro:
             messagebox.showwarning(
                 "Network Shared PRO",
@@ -1399,14 +1395,6 @@ class NetworkSharedApp:
                 f'Програма Network Shared запущена на комп’ютері {peer["name"]}, '
                 "але спільну папку ще не відкрито. Попросіть користувача натиснути "
                 "«Відкрити доступ до папки»."
-            )
-            return
-        online_peers = peers_now
-        if not self.is_pro and len(online_peers) >= 2:
-            messagebox.showinfo(
-                "Network Shared PRO",
-                "У версії FREE можна працювати у мережі з двома комп’ютерами разом. "
-                "Для підключення третього комп’ютера активуйте PRO."
             )
             return
         RemoteFolderWindow(self.root, peer, self.sync_manager)
